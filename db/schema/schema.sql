@@ -328,6 +328,9 @@ CREATE TABLE student_profiles (
   match_attempts INTEGER NOT NULL DEFAULT 0,
   match_last_error TEXT,
   last_matched_at TIMESTAMPTZ,
+  -- Ranking batches run on match_batch_date (Africa/Maputo); at most 3 per day.
+  match_batch_date DATE,
+  match_batches INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT student_profiles_consent_pair CHECK ((consent_at IS NULL) = (consent_version IS NULL)),

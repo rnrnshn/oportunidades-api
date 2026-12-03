@@ -80,3 +80,31 @@ func TestRateLimitByCustomKey(t *testing.T) {
 		t.Fatalf("first request for b: got %d", got)
 	}
 }
+
+func TestRateLimitBySkipsFailedRequests(t *testing.T) {
+	app := fiber.New(fiber.Config{ErrorHandler: apierror.Handler})
+	fail := true
+	app.Post("/refresh", RateLimitBy(1, time.Minute, func(*fiber.Ctx) string { return "u" }), WriteErrors, func(c *fiber.Ctx) error {
+		if fail {
+			return apierror.Forbidden("no consent")
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+	send := func() int {
+		res, err := app.Test(httptest.NewRequest(http.MethodPost, "/refresh", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	if got := send(); got != http.StatusForbidden {
+		t.Fatalf("failed request: %d", got)
+	}
+	fail = false
+	if got := send(); got != http.StatusOK {
+		t.Fatalf("after a failed request the allowance must remain: %d", got)
+	}
+	if got := send(); got != http.StatusTooManyRequests {
+		t.Fatalf("second success: %d, want 429", got)
+	}
+}
