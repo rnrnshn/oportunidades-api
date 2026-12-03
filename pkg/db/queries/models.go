@@ -260,6 +260,13 @@ type SavedOpportunity struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type SkippedVacancyUrl struct {
+	Url       string             `json:"url"`
+	SourceKey string             `json:"source_key"`
+	Reason    string             `json:"reason"`
+	SkippedAt pgtype.Timestamptz `json:"skipped_at"`
+}
+
 type StudentProfile struct {
 	UserID               pgtype.UUID        `json:"user_id"`
 	Location             pgtype.Text        `json:"location"`

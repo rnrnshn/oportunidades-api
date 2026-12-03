@@ -20,6 +20,7 @@ import (
 	appauth "github.com/rnrnshn/oportunidades-api/internal/auth"
 	appcatalog "github.com/rnrnshn/oportunidades-api/internal/catalog"
 	appcms "github.com/rnrnshn/oportunidades-api/internal/cms"
+	appdiscovery "github.com/rnrnshn/oportunidades-api/internal/discovery"
 	appmentorship "github.com/rnrnshn/oportunidades-api/internal/mentorship"
 	appopportunities "github.com/rnrnshn/oportunidades-api/internal/opportunities"
 	appprofile "github.com/rnrnshn/oportunidades-api/internal/profile"
@@ -28,6 +29,7 @@ import (
 	appuploads "github.com/rnrnshn/oportunidades-api/internal/uploads"
 	"github.com/rnrnshn/oportunidades-api/pkg/apierror"
 	"github.com/rnrnshn/oportunidades-api/pkg/db"
+	"github.com/rnrnshn/oportunidades-api/pkg/db/queries"
 	appemail "github.com/rnrnshn/oportunidades-api/pkg/email"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
 	appmiddleware "github.com/rnrnshn/oportunidades-api/pkg/middleware"
@@ -183,6 +185,7 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	uploadsService := appuploads.NewService(storageClient)
 	uploadsHandler := appuploads.NewHandler(uploadsService)
 	// The real LLM client is wired when the matching stories are done; until then CV parsing reports unavailable.
+	discoveryHandler := appdiscovery.NewHandler(appdiscovery.NewService(queries.New(pool), appdiscovery.Config{LLM: llm.Unconfigured{}, Drafts: cmsService, Log: log}))
 	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llm.Unconfigured{})))
 	perUser := func(c *fiber.Ctx) string {
 		if user, ok := appauth.CurrentUser(c); ok {
@@ -259,6 +262,13 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	adminGroup.Post("/users/:id/suspend", adminHandler.SuspendUser)
 	adminGroup.Post("/users/:id/unsuspend", adminHandler.UnsuspendUser)
 	adminGroup.Get("/invites", adminHandler.ListInvites)
+	adminGroup.Get("/job-sources", discoveryHandler.ListSources)
+	adminGroup.Post("/job-sources/:key/terms-review", discoveryHandler.RecordTermsReview)
+	adminGroup.Post("/job-sources/:key/activate", discoveryHandler.Activate)
+	adminGroup.Post("/job-sources/:key/deactivate", discoveryHandler.Deactivate)
+	adminGroup.Get("/external-vacancies", discoveryHandler.ListVacancies)
+	adminGroup.Post("/external-vacancies/:id/hide", discoveryHandler.Hide)
+	adminGroup.Post("/external-vacancies/:id/promote", discoveryHandler.Promote)
 	inviteLimit := appmiddleware.RateLimit(30, time.Hour)
 	adminGroup.Post("/invites", inviteLimit, adminHandler.CreateInvite)
 	adminGroup.Post("/invites/:id/resend", inviteLimit, adminHandler.ResendInvite)

@@ -39,6 +39,7 @@ type Querier interface {
 	CountCMSOpportunities(ctx context.Context) (int64, error)
 	CountCMSUniversities(ctx context.Context) (int64, error)
 	CountCourses(ctx context.Context) (int64, error)
+	CountExternalVacancies(ctx context.Context, status pgtype.Text) (int64, error)
 	CountMentors(ctx context.Context) (int64, error)
 	CountMentorshipSessionsForUser(ctx context.Context, mentorID pgtype.UUID) (int64, error)
 	CountOpportunities(ctx context.Context) (int64, error)
@@ -67,12 +68,17 @@ type Querier interface {
 	DeleteUserMatchNotifications(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserMatches(ctx context.Context, userID pgtype.UUID) error
 	EnsureWorkerRun(ctx context.Context, arg EnsureWorkerRunParams) error
+	// ExpireExternalVacancies expires vacancies past their deadline or missing from their source for 3 days.
+	ExpireExternalVacancies(ctx context.Context) (int64, error)
 	FinishWorkerRun(ctx context.Context, arg FinishWorkerRunParams) (int64, error)
 	GetArticleByID(ctx context.Context, id pgtype.UUID) (Article, error)
 	GetArticleBySlug(ctx context.Context, slug string) (Article, error)
 	GetAuthActionTokenByHash(ctx context.Context, arg GetAuthActionTokenByHashParams) (AuthActionToken, error)
+	GetCountryNameByCode(ctx context.Context, code string) (string, error)
 	GetCourseByID(ctx context.Context, id pgtype.UUID) (Course, error)
 	GetCourseBySlug(ctx context.Context, slug string) (Course, error)
+	GetExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
+	GetJobSource(ctx context.Context, key string) (JobSource, error)
 	GetMentorByID(ctx context.Context, userID pgtype.UUID) (GetMentorByIDRow, error)
 	GetMentorshipSessionByID(ctx context.Context, id pgtype.UUID) (MentorshipSession, error)
 	GetOpportunityByID(ctx context.Context, id pgtype.UUID) (Opportunity, error)
@@ -89,6 +95,7 @@ type Querier interface {
 	GetUserInviteByTokenHash(ctx context.Context, tokenHash string) (UserInvite, error)
 	GetWorkerRunStatus(ctx context.Context, arg GetWorkerRunStatusParams) (string, error)
 	GiveConsent(ctx context.Context, arg GiveConsentParams) (StudentProfile, error)
+	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
 	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
@@ -99,6 +106,10 @@ type Querier interface {
 	ListCMSUniversities(ctx context.Context, arg ListCMSUniversitiesParams) ([]University, error)
 	ListCourses(ctx context.Context, arg ListCoursesParams) ([]Course, error)
 	ListCoursesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]Course, error)
+	ListExternalVacancies(ctx context.Context, arg ListExternalVacanciesParams) ([]ExternalVacancy, error)
+	ListJobSources(ctx context.Context) ([]JobSource, error)
+	// ListKnownVacancyURLs returns stored and skipped URLs with the time they were last read.
+	ListKnownVacancyURLs(ctx context.Context, urls []string) ([]ListKnownVacancyURLsRow, error)
 	ListMentors(ctx context.Context, arg ListMentorsParams) ([]ListMentorsRow, error)
 	ListMentorshipSessionsForUser(ctx context.Context, arg ListMentorshipSessionsForUserParams) ([]MentorshipSession, error)
 	ListOpportunities(ctx context.Context, arg ListOpportunitiesParams) ([]Opportunity, error)
@@ -111,9 +122,17 @@ type Querier interface {
 	ListUniversities(ctx context.Context, arg ListUniversitiesParams) ([]University, error)
 	ListUniversityFeesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityFee, error)
 	ListUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityScholarship, error)
+	MarkExternalVacancyPromoted(ctx context.Context, arg MarkExternalVacancyPromotedParams) (ExternalVacancy, error)
 	MarkUserEmailVerified(ctx context.Context, id pgtype.UUID) (User, error)
 	PendingUserInviteExists(ctx context.Context, lower string) (bool, error)
 	PublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
+	PurgeExternalVacancies(ctx context.Context) (int64, error)
+	PurgeSkippedVacancyURLs(ctx context.Context) (int64, error)
+	RecordJobSourceFailure(ctx context.Context, arg RecordJobSourceFailureParams) error
+	RecordJobSourceSuccess(ctx context.Context, key string) error
+	// RecordJobSourceTermsReview creates the row on first use; sources are defined in code.
+	RecordJobSourceTermsReview(ctx context.Context, arg RecordJobSourceTermsReviewParams) (JobSource, error)
+	RecordSkippedVacancyURL(ctx context.Context, arg RecordSkippedVacancyURLParams) error
 	RejectOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	RenewWorkerRun(ctx context.Context, arg RenewWorkerRunParams) (int64, error)
 	ReportCourseExists(ctx context.Context, id pgtype.UUID) (bool, error)
@@ -124,9 +143,11 @@ type Querier interface {
 	RevokeUserInvite(ctx context.Context, id pgtype.UUID) (UserInvite, error)
 	RotateUserInviteToken(ctx context.Context, arg RotateUserInviteTokenParams) (UserInvite, error)
 	SaveOpportunity(ctx context.Context, arg SaveOpportunityParams) error
+	SetJobSourceActive(ctx context.Context, arg SetJobSourceActiveParams) (JobSource, error)
 	SetUniversityVerified(ctx context.Context, arg SetUniversityVerifiedParams) (University, error)
 	SoftDeleteUniversityFeesByUniversityID(ctx context.Context, universityID pgtype.UUID) error
 	SoftDeleteUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) error
+	TouchExternalVacancies(ctx context.Context, arg TouchExternalVacanciesParams) error
 	UnpublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
 	UnsaveOpportunity(ctx context.Context, arg UnsaveOpportunityParams) error
 	UpdateArticle(ctx context.Context, arg UpdateArticleParams) (Article, error)
@@ -139,6 +160,8 @@ type Querier interface {
 	UpdateUserPasswordByID(ctx context.Context, arg UpdateUserPasswordByIDParams) (User, error)
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertAdminUser(ctx context.Context, arg UpsertAdminUserParams) (User, error)
+	// UpsertExternalVacancy keeps hidden and promoted rows as they are and reactivates expired rows seen again.
+	UpsertExternalVacancy(ctx context.Context, arg UpsertExternalVacancyParams) error
 	// UpsertStudentProfile writes the editable fields, settings and queue state. It inserts the caller's locked consent
 	// values only so the proposed row passes the CHECK constraints; on conflict, consent columns are left to the consent queries.
 	UpsertStudentProfile(ctx context.Context, arg UpsertStudentProfileParams) (StudentProfile, error)

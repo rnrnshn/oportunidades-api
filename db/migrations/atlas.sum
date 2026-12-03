@@ -1,4 +1,4 @@
-h1:bIPhAU+zwWqkkU0VWT73vCknkIGHWRWHWZ4XwX3uHmc=
+h1:5UDMEJukCdDGLzlao7U4vz21nuXVeTZUk8VzQXGFJTc=
 20260417231418_initial_schema.sql h1:OaQTOMQbx0c9E3Wvs50tRjGqAhtIwSv1zIvWyGHLxqg=
 20260417234207_add_mentorship.sql h1:yV5uNYldjM9afgjgLWR+IJF75yosc7ngPoOyXZZ4KD0=
 20260418000227_add_articles.sql h1:8kLNhQ1e2yDJfZXOZSclshMApFItcyN3bo7K2JXhyXk=
@@ -11,3 +11,4 @@ h1:bIPhAU+zwWqkkU0VWT73vCknkIGHWRWHWZ4XwX3uHmc=
 20260927140000_normalize_country_names.sql h1:k3lgUil+OBGiNFswlFKL+ywwnDDIS6Vo+eH+YmQhA4A=
 20261115120000_add_user_management.sql h1:nMsEAYsV9uwxFaj2zulF0PfjE+nt+nY4f1lDonx9yqA=
 20261203120000_add_student_matching.sql h1:9SSQAtp0mSzyixmcAwiIl9jqEiovB4lIqtlSRoHh1mY=
+20261204120000_add_skipped_vacancy_urls.sql h1:jvH8kbPEp9DkDmbQakofX+ZxLs9j0VVfUdU11k7sZ6o=
