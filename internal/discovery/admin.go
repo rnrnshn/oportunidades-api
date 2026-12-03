@@ -89,13 +89,13 @@ type VacancyList struct {
 	Total int64                     `json:"total"`
 }
 
-func (s *Service) ListVacancies(ctx context.Context, status string, page, perPage int) (VacancyList, error) {
-	filter := text(status)
-	rows, err := s.repo.ListExternalVacancies(ctx, queries.ListExternalVacanciesParams{Limit: int32(perPage), Offset: int32((page - 1) * perPage), Status: filter})
+func (s *Service) ListVacancies(ctx context.Context, status, search string, page, perPage int) (VacancyList, error) {
+	filter, q := text(status), text(strings.TrimSpace(search))
+	rows, err := s.repo.ListExternalVacancies(ctx, queries.ListExternalVacanciesParams{Limit: int32(perPage), Offset: int32((page - 1) * perPage), Status: filter, Q: q})
 	if err != nil {
 		return VacancyList{}, err
 	}
-	total, err := s.repo.CountExternalVacancies(ctx, filter)
+	total, err := s.repo.CountExternalVacancies(ctx, queries.CountExternalVacanciesParams{Status: filter, Q: q})
 	return VacancyList{Data: rows, Total: total}, err
 }
 

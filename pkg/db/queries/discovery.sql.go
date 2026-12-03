@@ -15,10 +15,16 @@ const countExternalVacancies = `-- name: CountExternalVacancies :one
 SELECT COUNT(*)
 FROM external_vacancies
 WHERE ($1::text IS NULL OR status = $1)
+  AND ($2::text IS NULL OR title ILIKE '%' || $2 || '%' OR company ILIKE '%' || $2 || '%')
 `
 
-func (q *Queries) CountExternalVacancies(ctx context.Context, status pgtype.Text) (int64, error) {
-	row := q.db.QueryRow(ctx, countExternalVacancies, status)
+type CountExternalVacanciesParams struct {
+	Status pgtype.Text `json:"status"`
+	Q      pgtype.Text `json:"q"`
+}
+
+func (q *Queries) CountExternalVacancies(ctx context.Context, arg CountExternalVacanciesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countExternalVacancies, arg.Status, arg.Q)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -152,6 +158,7 @@ const listExternalVacancies = `-- name: ListExternalVacancies :many
 SELECT id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at
 FROM external_vacancies
 WHERE ($3::text IS NULL OR status = $3)
+  AND ($4::text IS NULL OR title ILIKE '%' || $4 || '%' OR company ILIKE '%' || $4 || '%')
 ORDER BY first_seen_at DESC
 LIMIT $1 OFFSET $2
 `
@@ -160,10 +167,16 @@ type ListExternalVacanciesParams struct {
 	Limit  int32       `json:"limit"`
 	Offset int32       `json:"offset"`
 	Status pgtype.Text `json:"status"`
+	Q      pgtype.Text `json:"q"`
 }
 
 func (q *Queries) ListExternalVacancies(ctx context.Context, arg ListExternalVacanciesParams) ([]ExternalVacancy, error) {
-	rows, err := q.db.Query(ctx, listExternalVacancies, arg.Limit, arg.Offset, arg.Status)
+	rows, err := q.db.Query(ctx, listExternalVacancies,
+		arg.Limit,
+		arg.Offset,
+		arg.Status,
+		arg.Q,
+	)
 	if err != nil {
 		return nil, err
 	}

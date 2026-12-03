@@ -105,13 +105,15 @@ WHERE v.status = 'expired'
 SELECT *
 FROM external_vacancies
 WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
+  AND (sqlc.narg(q)::text IS NULL OR title ILIKE '%' || sqlc.narg(q) || '%' OR company ILIKE '%' || sqlc.narg(q) || '%')
 ORDER BY first_seen_at DESC
 LIMIT $1 OFFSET $2;
 
 -- name: CountExternalVacancies :one
 SELECT COUNT(*)
 FROM external_vacancies
-WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status));
+WHERE (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status))
+  AND (sqlc.narg(q)::text IS NULL OR title ILIKE '%' || sqlc.narg(q) || '%' OR company ILIKE '%' || sqlc.narg(q) || '%');
 
 -- name: GetExternalVacancy :one
 SELECT *

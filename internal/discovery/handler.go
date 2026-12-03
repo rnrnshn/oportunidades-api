@@ -68,16 +68,18 @@ func (h *Handler) ListVacancies(c *fiber.Ctx) error {
 	}
 	errs.IntRange("page", c.Query("page"), 1, 100000, "page deve ser um inteiro >= 1.")
 	errs.IntRange("per_page", c.Query("per_page"), 1, 100, "per_page deve estar entre 1 e 100.")
+	errs.MaxLength("q", c.Query("q"), 100, "Pesquisa com no máximo 100 caracteres.")
 	if errs.HasAny() {
 		return apierror.Validation("Parâmetros inválidos.", errs.Details())
 	}
 	page, _ := strconv.Atoi(c.Query("page", "1"))
 	perPage, _ := strconv.Atoi(c.Query("per_page", "20"))
-	result, err := h.service.ListVacancies(c.UserContext(), status, page, perPage)
+	result, err := h.service.ListVacancies(c.UserContext(), status, c.Query("q"), page, perPage)
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"data": result.Data, "meta": fiber.Map{"page": page, "per_page": perPage, "total": result.Total}})
+	totalPages := (result.Total + int64(perPage) - 1) / int64(perPage)
+	return c.JSON(fiber.Map{"data": result.Data, "meta": fiber.Map{"page": page, "per_page": perPage, "total": result.Total, "total_pages": totalPages}})
 }
 
 func (h *Handler) Hide(c *fiber.Ctx) error {

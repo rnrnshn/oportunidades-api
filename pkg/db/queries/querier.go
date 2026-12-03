@@ -39,7 +39,7 @@ type Querier interface {
 	CountCMSOpportunities(ctx context.Context) (int64, error)
 	CountCMSUniversities(ctx context.Context) (int64, error)
 	CountCourses(ctx context.Context) (int64, error)
-	CountExternalVacancies(ctx context.Context, status pgtype.Text) (int64, error)
+	CountExternalVacancies(ctx context.Context, arg CountExternalVacanciesParams) (int64, error)
 	CountMentors(ctx context.Context) (int64, error)
 	CountMentorshipSessionsForUser(ctx context.Context, mentorID pgtype.UUID) (int64, error)
 	CountOpportunities(ctx context.Context) (int64, error)

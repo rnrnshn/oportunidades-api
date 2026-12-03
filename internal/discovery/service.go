@@ -41,7 +41,7 @@ type Repository interface {
 	ExpireExternalVacancies(ctx context.Context) (int64, error)
 	PurgeExternalVacancies(ctx context.Context) (int64, error)
 	ListExternalVacancies(ctx context.Context, arg queries.ListExternalVacanciesParams) ([]queries.ExternalVacancy, error)
-	CountExternalVacancies(ctx context.Context, status pgtype.Text) (int64, error)
+	CountExternalVacancies(ctx context.Context, arg queries.CountExternalVacanciesParams) (int64, error)
 	GetExternalVacancy(ctx context.Context, id pgtype.UUID) (queries.ExternalVacancy, error)
 	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (queries.ExternalVacancy, error)
 	MarkExternalVacancyPromoted(ctx context.Context, arg queries.MarkExternalVacancyPromotedParams) (queries.ExternalVacancy, error)
