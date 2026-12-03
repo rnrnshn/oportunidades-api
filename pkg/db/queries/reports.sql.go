@@ -257,9 +257,9 @@ const updateReportStatus = `-- name: UpdateReportStatus :one
 UPDATE reports
 SET
   status = $2,
-  reviewed_by = $3,
+  reviewed_by = CASE WHEN $2 = status THEN reviewed_by ELSE $3 END,
   moderation_notes = $4,
-  resolved_at = CASE WHEN $2 IN ('resolved', 'dismissed') THEN NOW() ELSE NULL END
+  resolved_at = CASE WHEN $2 = status THEN resolved_at WHEN $2 IN ('resolved', 'dismissed') THEN NOW() ELSE NULL END
 WHERE id = $1
   AND deleted_at IS NULL
 RETURNING id, reporter_id, entity_type, entity_id, reason, status, reviewed_by, moderation_notes, resolved_at, created_at, updated_at, deleted_at
