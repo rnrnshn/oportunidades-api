@@ -22,12 +22,14 @@ import (
 	appcms "github.com/rnrnshn/oportunidades-api/internal/cms"
 	appmentorship "github.com/rnrnshn/oportunidades-api/internal/mentorship"
 	appopportunities "github.com/rnrnshn/oportunidades-api/internal/opportunities"
+	appprofile "github.com/rnrnshn/oportunidades-api/internal/profile"
 	appreports "github.com/rnrnshn/oportunidades-api/internal/reports"
 	appsaved "github.com/rnrnshn/oportunidades-api/internal/saved"
 	appuploads "github.com/rnrnshn/oportunidades-api/internal/uploads"
 	"github.com/rnrnshn/oportunidades-api/pkg/apierror"
 	"github.com/rnrnshn/oportunidades-api/pkg/db"
 	appemail "github.com/rnrnshn/oportunidades-api/pkg/email"
+	"github.com/rnrnshn/oportunidades-api/pkg/llm"
 	appmiddleware "github.com/rnrnshn/oportunidades-api/pkg/middleware"
 	appstorage "github.com/rnrnshn/oportunidades-api/pkg/storage"
 )
@@ -62,7 +64,8 @@ func main() {
 	appConfig := fiber.Config{
 		ErrorHandler: apierror.Handler,
 		AppName:      "oportunidades-api",
-		BodyLimit:    2 * 1024 * 1024,
+		// Large enough for the CV upload; every other route is held to 2 MB below.
+		BodyLimit: 6 * 1024 * 1024,
 	}
 	if isProduction(getEnv("ENV", "development")) {
 		// Cloudflare overwrites this header and the API is only reachable through the tunnel and gateway.
@@ -73,6 +76,7 @@ func main() {
 	app.Use(appmiddleware.Logger(log))
 	app.Use(appmiddleware.Recover())
 	app.Use(appmiddleware.SecurityHeaders())
+	app.Use(appmiddleware.BodyLimit(2*1024*1024, cvParsePath))
 	app.Use(appmiddleware.CORS(getEnv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:3001")))
 
 	registerRoutes(app, pool, log)
@@ -129,6 +133,8 @@ func getEnv(key string, fallback string) string {
 	return value
 }
 
+const cvParsePath = "/v1/account/profile/cv/parse"
+
 func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	authRepository := appauth.NewPostgresRepository(pool)
 	var emailSender appemail.Sender
@@ -176,6 +182,14 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	storageClient := appstorage.NewSupabaseClient(getEnv("SUPABASE_URL", ""), getEnv("SUPABASE_STORAGE_BUCKET", ""), getEnv("SUPABASE_SERVICE_ROLE_KEY", ""))
 	uploadsService := appuploads.NewService(storageClient)
 	uploadsHandler := appuploads.NewHandler(uploadsService)
+	// The real LLM client is wired when the matching stories are done; until then CV parsing reports unavailable.
+	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llm.Unconfigured{})))
+	perUser := func(c *fiber.Ctx) string {
+		if user, ok := appauth.CurrentUser(c); ok {
+			return user.ID
+		}
+		return c.IP()
+	}
 
 	v1 := app.Group("/v1")
 	authGroup := v1.Group("/auth")
@@ -200,6 +214,12 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Get("/saved/ids", savedHandler.IDs)
 	accountGroup.Put("/saved/:opportunityId", savedHandler.Save)
 	accountGroup.Delete("/saved/:opportunityId", savedHandler.Unsave)
+	accountGroup.Get("/profile", profileHandler.Get)
+	accountGroup.Put("/profile", profileHandler.Update)
+	accountGroup.Delete("/profile", profileHandler.Delete)
+	accountGroup.Post("/profile/consent", profileHandler.GiveConsent)
+	accountGroup.Delete("/profile/consent", profileHandler.WithdrawConsent)
+	accountGroup.Post("/profile/cv/parse", appmiddleware.RateLimitBy(5, time.Hour, perUser), profileHandler.ParseCV)
 
 	cmsGroup := v1.Group("/cms", appauth.RequireRole(authService, "cms_partner", "admin"))
 	cmsGroup.Get("/articles", cmsHandler.ListArticles)

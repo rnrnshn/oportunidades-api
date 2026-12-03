@@ -28,6 +28,8 @@ type Querier interface {
 	AdminUserExistsByEmail(ctx context.Context, lower string) (bool, error)
 	AdminUserTabCounts(ctx context.Context) (AdminUserTabCountsRow, error)
 	ArchiveArticle(ctx context.Context, id pgtype.UUID) (Article, error)
+	// CancelPendingDigests cancels unsent digests and frees their matches for a later digest.
+	CancelPendingDigests(ctx context.Context, userID pgtype.UUID) error
 	// ClaimWorkerRun takes the lease when it has expired. The new attempts value is the fencing token for renew and finish.
 	ClaimWorkerRun(ctx context.Context, arg ClaimWorkerRunParams) (int32, error)
 	ConsumeAuthActionToken(ctx context.Context, id pgtype.UUID) error
@@ -60,6 +62,10 @@ type Querier interface {
 	CreateUserInvite(ctx context.Context, arg CreateUserInviteParams) (UserInvite, error)
 	DeactivateOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	DeactivateUser(ctx context.Context, id pgtype.UUID) (User, error)
+	DeleteStudentProfile(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserDigestDeliveries(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserMatchNotifications(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserMatches(ctx context.Context, userID pgtype.UUID) error
 	EnsureWorkerRun(ctx context.Context, arg EnsureWorkerRunParams) error
 	FinishWorkerRun(ctx context.Context, arg FinishWorkerRunParams) (int64, error)
 	GetArticleByID(ctx context.Context, id pgtype.UUID) (Article, error)
@@ -73,6 +79,8 @@ type Querier interface {
 	GetOpportunityBySlug(ctx context.Context, slug string) (Opportunity, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
 	GetReportByID(ctx context.Context, id pgtype.UUID) (Report, error)
+	GetStudentProfile(ctx context.Context, userID pgtype.UUID) (StudentProfile, error)
+	GetStudentProfileForUpdate(ctx context.Context, userID pgtype.UUID) (StudentProfile, error)
 	GetUniversityByID(ctx context.Context, id pgtype.UUID) (University, error)
 	GetUniversityBySlug(ctx context.Context, slug string) (University, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
@@ -80,6 +88,8 @@ type Querier interface {
 	GetUserInviteByID(ctx context.Context, id pgtype.UUID) (UserInvite, error)
 	GetUserInviteByTokenHash(ctx context.Context, tokenHash string) (UserInvite, error)
 	GetWorkerRunStatus(ctx context.Context, arg GetWorkerRunStatusParams) (string, error)
+	GiveConsent(ctx context.Context, arg GiveConsentParams) (StudentProfile, error)
+	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
 	ListAuditEventsForUser(ctx context.Context, targetUserID pgtype.UUID) ([]ListAuditEventsForUserRow, error)
@@ -129,7 +139,11 @@ type Querier interface {
 	UpdateUserPasswordByID(ctx context.Context, arg UpdateUserPasswordByIDParams) (User, error)
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertAdminUser(ctx context.Context, arg UpsertAdminUserParams) (User, error)
+	// UpsertStudentProfile writes the editable fields, settings and queue state. It inserts the caller's locked consent
+	// values only so the proposed row passes the CHECK constraints; on conflict, consent columns are left to the consent queries.
+	UpsertStudentProfile(ctx context.Context, arg UpsertStudentProfileParams) (StudentProfile, error)
 	VerifyOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
+	WithdrawConsent(ctx context.Context, userID pgtype.UUID) (StudentProfile, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -102,6 +102,11 @@ func (e *Errors) IntRange(field string, value string, min int, max int, message 
 	}
 }
 
+// Add records a field error that the helpers above do not cover.
+func (e *Errors) Add(field string, reason string, message string) {
+	e.items = append(e.items, FieldError{Field: field, Reason: reason, Message: message})
+}
+
 func (e *Errors) HasAny() bool {
 	return len(e.items) > 0
 }

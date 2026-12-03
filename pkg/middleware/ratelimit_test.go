@@ -54,3 +54,29 @@ func TestRateLimitPerIPAndPath(t *testing.T) {
 		t.Fatalf("other path: expected 200, got %d", res.StatusCode)
 	}
 }
+
+func TestRateLimitByCustomKey(t *testing.T) {
+	app := fiber.New(fiber.Config{ErrorHandler: apierror.Handler})
+	limit := RateLimitBy(1, time.Minute, func(c *fiber.Ctx) string { return c.Get("X-User") })
+	app.Post("/parse", limit, func(c *fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
+
+	send := func(user string) int {
+		req := httptest.NewRequest(http.MethodPost, "/parse", nil)
+		req.Header.Set("X-User", user)
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("request failed: %v", err)
+		}
+		return res.StatusCode
+	}
+
+	if got := send("a"); got != http.StatusOK {
+		t.Fatalf("first request for a: got %d", got)
+	}
+	if got := send("a"); got != http.StatusTooManyRequests {
+		t.Fatalf("second request for a: got %d, want 429", got)
+	}
+	if got := send("b"); got != http.StatusOK {
+		t.Fatalf("first request for b: got %d", got)
+	}
+}
