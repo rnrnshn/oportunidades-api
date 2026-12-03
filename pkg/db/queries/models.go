@@ -51,6 +51,19 @@ type AuthActionToken struct {
 	DeletedAt  pgtype.Timestamptz `json:"deleted_at"`
 }
 
+type ConsentEvent struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	Action         string             `json:"action"`
+	ConsentVersion pgtype.Text        `json:"consent_version"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+type CountryName struct {
+	Name string `json:"name"`
+	Code string `json:"code"`
+}
+
 type Course struct {
 	ID                pgtype.UUID        `json:"id"`
 	Slug              string             `json:"slug"`
@@ -65,6 +78,76 @@ type Course struct {
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 	DeletedAt         pgtype.Timestamptz `json:"deleted_at"`
+}
+
+type DigestDelivery struct {
+	UserID         pgtype.UUID        `json:"user_id"`
+	DigestDate     pgtype.Date        `json:"digest_date"`
+	MatchIds       []pgtype.UUID      `json:"match_ids"`
+	Subject        string             `json:"subject"`
+	Html           string             `json:"html"`
+	Text           string             `json:"text"`
+	IdempotencyKey string             `json:"idempotency_key"`
+	Status         string             `json:"status"`
+	ResendID       pgtype.Text        `json:"resend_id"`
+	Attempts       int32              `json:"attempts"`
+	FirstAttemptAt pgtype.Timestamptz `json:"first_attempt_at"`
+	LastError      pgtype.Text        `json:"last_error"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ExternalVacancy struct {
+	ID                    pgtype.UUID        `json:"id"`
+	SourceKey             string             `json:"source_key"`
+	Url                   string             `json:"url"`
+	Title                 string             `json:"title"`
+	Company               pgtype.Text        `json:"company"`
+	Location              pgtype.Text        `json:"location"`
+	CountryCode           pgtype.Text        `json:"country_code"`
+	IsRemote              bool               `json:"is_remote"`
+	Area                  pgtype.Text        `json:"area"`
+	Description           string             `json:"description"`
+	Deadline              pgtype.Timestamptz `json:"deadline"`
+	ContentHash           string             `json:"content_hash"`
+	Status                string             `json:"status"`
+	PromotedOpportunityID pgtype.UUID        `json:"promoted_opportunity_id"`
+	FirstSeenAt           pgtype.Timestamptz `json:"first_seen_at"`
+	LastSeenAt            pgtype.Timestamptz `json:"last_seen_at"`
+	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+}
+
+type JobSource struct {
+	Key                 string             `json:"key"`
+	Name                string             `json:"name"`
+	BaseUrl             string             `json:"base_url"`
+	AllowedHosts        []string           `json:"allowed_hosts"`
+	Active              bool               `json:"active"`
+	TermsReviewedAt     pgtype.Timestamptz `json:"terms_reviewed_at"`
+	TermsNotes          pgtype.Text        `json:"terms_notes"`
+	LastSuccessAt       pgtype.Timestamptz `json:"last_success_at"`
+	LastError           pgtype.Text        `json:"last_error"`
+	ConsecutiveFailures int32              `json:"consecutive_failures"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
+type Match struct {
+	ID                pgtype.UUID        `json:"id"`
+	UserID            pgtype.UUID        `json:"user_id"`
+	OpportunityID     pgtype.UUID        `json:"opportunity_id"`
+	ExternalVacancyID pgtype.UUID        `json:"external_vacancy_id"`
+	Score             int16              `json:"score"`
+	Reason            string             `json:"reason"`
+	ItemHash          string             `json:"item_hash"`
+	ProfileVersion    int32              `json:"profile_version"`
+	ComputedAt        pgtype.Timestamptz `json:"computed_at"`
+	Status            string             `json:"status"`
+	InAppNotifiedAt   pgtype.Timestamptz `json:"in_app_notified_at"`
+	DigestDate        pgtype.Date        `json:"digest_date"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 }
 
 type MentorProfile struct {
@@ -90,6 +173,19 @@ type MentorshipSession struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
+}
+
+type Notification struct {
+	ID        pgtype.UUID        `json:"id"`
+	UserID    pgtype.UUID        `json:"user_id"`
+	Kind      string             `json:"kind"`
+	Title     string             `json:"title"`
+	Body      string             `json:"body"`
+	Link      pgtype.Text        `json:"link"`
+	DedupeKey string             `json:"dedupe_key"`
+	ReadAt    pgtype.Timestamptz `json:"read_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
 type Opportunity struct {
@@ -152,10 +248,46 @@ type Report struct {
 	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
 }
 
+type SavedExternalVacancy struct {
+	UserID            pgtype.UUID        `json:"user_id"`
+	ExternalVacancyID pgtype.UUID        `json:"external_vacancy_id"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+}
+
 type SavedOpportunity struct {
 	UserID        pgtype.UUID        `json:"user_id"`
 	OpportunityID pgtype.UUID        `json:"opportunity_id"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type StudentProfile struct {
+	UserID               pgtype.UUID        `json:"user_id"`
+	Location             pgtype.Text        `json:"location"`
+	CountryCode          pgtype.Text        `json:"country_code"`
+	OpenToRemote         bool               `json:"open_to_remote"`
+	DegreeLevel          pgtype.Text        `json:"degree_level"`
+	Institution          pgtype.Text        `json:"institution"`
+	Course               pgtype.Text        `json:"course"`
+	GraduationYear       pgtype.Int4        `json:"graduation_year"`
+	Areas                []string           `json:"areas"`
+	Skills               []string           `json:"skills"`
+	Languages            []string           `json:"languages"`
+	Experience           []byte             `json:"experience"`
+	Summary              pgtype.Text        `json:"summary"`
+	ConsentAt            pgtype.Timestamptz `json:"consent_at"`
+	ConsentVersion       pgtype.Text        `json:"consent_version"`
+	MatchingEnabled      bool               `json:"matching_enabled"`
+	NotifyEmail          bool               `json:"notify_email"`
+	NotifyEmailEnabledAt pgtype.Timestamptz `json:"notify_email_enabled_at"`
+	ProfileVersion       int32              `json:"profile_version"`
+	MatchDueAt           pgtype.Timestamptz `json:"match_due_at"`
+	MatchRequestSeq      int64              `json:"match_request_seq"`
+	MatchLeaseUntil      pgtype.Timestamptz `json:"match_lease_until"`
+	MatchAttempts        int32              `json:"match_attempts"`
+	MatchLastError       pgtype.Text        `json:"match_last_error"`
+	LastMatchedAt        pgtype.Timestamptz `json:"last_matched_at"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }
 
 type University struct {
@@ -237,4 +369,15 @@ type UserInvite struct {
 	AcceptedAt pgtype.Timestamptz `json:"accepted_at"`
 	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type WorkerRun struct {
+	Step       string             `json:"step"`
+	RunDate    pgtype.Date        `json:"run_date"`
+	Status     string             `json:"status"`
+	LeaseUntil pgtype.Timestamptz `json:"lease_until"`
+	Attempts   int32              `json:"attempts"`
+	StartedAt  pgtype.Timestamptz `json:"started_at"`
+	FinishedAt pgtype.Timestamptz `json:"finished_at"`
+	Error      pgtype.Text        `json:"error"`
 }
