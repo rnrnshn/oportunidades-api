@@ -13,9 +13,13 @@ type Repository interface {
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	SaveOpportunity(ctx context.Context, params queries.SaveOpportunityParams) error
 	UnsaveOpportunity(ctx context.Context, params queries.UnsaveOpportunityParams) error
-	ListSavedOpportunities(ctx context.Context, params queries.ListSavedOpportunitiesParams) ([]queries.ListSavedOpportunitiesRow, error)
-	CountSavedOpportunities(ctx context.Context, userID pgtype.UUID) (int64, error)
+	ListSavedItems(ctx context.Context, params queries.ListSavedItemsParams) ([]queries.ListSavedItemsRow, error)
+	CountSavedItems(ctx context.Context, userID pgtype.UUID) (int64, error)
 	ListSavedOpportunityIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
+	IsActiveExternalVacancy(ctx context.Context, id pgtype.UUID) (bool, error)
+	SaveExternalVacancy(ctx context.Context, params queries.SaveExternalVacancyParams) error
+	UnsaveExternalVacancy(ctx context.Context, params queries.UnsaveExternalVacancyParams) error
+	ListSavedExternalVacancyIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
 }
 
 func NewPostgresRepository(pool *pgxpool.Pool) Repository {

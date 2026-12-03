@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -25,12 +26,28 @@ type Service struct {
 }
 
 type ListResult struct {
-	Data []opportunities.OpportunityItem `json:"data"`
-	Meta opportunities.PaginationMeta    `json:"meta"`
+	Data []SavedItem                  `json:"data"`
+	Meta opportunities.PaginationMeta `json:"meta"`
+}
+
+// SavedItem is a saved catalogue opportunity (kind "opportunity") or external vacancy (kind "external").
+type SavedItem struct {
+	Kind       string `json:"kind"`
+	ID         string `json:"id"`
+	Slug       string `json:"slug"`
+	Title      string `json:"title"`
+	Type       string `json:"type"`
+	EntityName string `json:"entity_name"`
+	Deadline   string `json:"deadline,omitempty"`
+	Country    string `json:"country,omitempty"`
+	Location   string `json:"location,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Status     string `json:"status"`
 }
 
 type IDsResult struct {
-	Data []string `json:"data"`
+	Data     []string `json:"data"`
+	External []string `json:"external"`
 }
 
 func NewService(repo Repository) *Service {
@@ -66,6 +83,38 @@ func (s *Service) Unsave(ctx context.Context, userID string, opportunityID strin
 	return nil
 }
 
+// SaveExternal saves an active external vacancy found by the matching worker.
+func (s *Service) SaveExternal(ctx context.Context, userID string, vacancyID string) error {
+	user, vacancy, err := parseIDs(userID, vacancyID)
+	if err != nil {
+		return err
+	}
+	active, err := s.repo.IsActiveExternalVacancy(ctx, vacancy)
+	if err != nil {
+		return fmt.Errorf("saved: check external vacancy: %w", err)
+	}
+	if !active {
+		return ErrNotFound
+	}
+	if err := s.repo.SaveExternalVacancy(ctx, queries.SaveExternalVacancyParams{UserID: user, ExternalVacancyID: vacancy}); err != nil {
+		return fmt.Errorf("saved: save external vacancy: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) UnsaveExternal(ctx context.Context, userID string, vacancyID string) error {
+	user, vacancy, err := parseIDs(userID, vacancyID)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.UnsaveExternalVacancy(ctx, queries.UnsaveExternalVacancyParams{UserID: user, ExternalVacancyID: vacancy}); err != nil {
+		return fmt.Errorf("saved: unsave external vacancy: %w", err)
+	}
+	return nil
+}
+
+// List returns saved catalogue opportunities and external vacancies together, newest first.
+// Opportunity items keep the fields the public site already reads; kind tells them apart.
 func (s *Service) List(ctx context.Context, userID string, page int, perPage int) (*ListResult, error) {
 	user, err := parseID(userID)
 	if err != nil {
@@ -81,24 +130,27 @@ func (s *Service) List(ctx context.Context, userID string, page int, perPage int
 		perPage = maxPerPage
 	}
 
-	rows, err := s.repo.ListSavedOpportunities(ctx, queries.ListSavedOpportunitiesParams{
-		UserID: user,
-		Limit:  int32(perPage),
-		Offset: int32((page - 1) * perPage),
+	rows, err := s.repo.ListSavedItems(ctx, queries.ListSavedItemsParams{
+		UserID:    user,
+		RowLimit:  int32(perPage),
+		RowOffset: int32((page - 1) * perPage),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("saved: list: %w", err)
 	}
-	total, err := s.repo.CountSavedOpportunities(ctx, user)
+	total, err := s.repo.CountSavedItems(ctx, user)
 	if err != nil {
 		return nil, fmt.Errorf("saved: count: %w", err)
 	}
 
-	data := make([]opportunities.OpportunityItem, 0, len(rows))
+	data := make([]SavedItem, 0, len(rows))
 	for _, row := range rows {
-		item, err := opportunities.MapOpportunity(row.Opportunity)
-		if err != nil {
-			return nil, err
+		item := SavedItem{
+			Kind: row.Kind, ID: uuid.UUID(row.ID.Bytes).String(), Slug: row.Slug, Title: row.Title, Type: row.Type,
+			EntityName: row.Organization, Country: row.Country, Location: row.Location, URL: row.Url, Status: row.Status,
+		}
+		if row.Deadline.Valid {
+			item.Deadline = row.Deadline.Time.Format(time.RFC3339)
 		}
 		data = append(data, item)
 	}
@@ -114,6 +166,7 @@ func (s *Service) List(ctx context.Context, userID string, page int, perPage int
 	}, nil
 }
 
+// IDs keeps opportunity IDs in data and lists saved external vacancy IDs separately.
 func (s *Service) IDs(ctx context.Context, userID string) (*IDsResult, error) {
 	user, err := parseID(userID)
 	if err != nil {
@@ -123,11 +176,19 @@ func (s *Service) IDs(ctx context.Context, userID string) (*IDsResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("saved: list ids: %w", err)
 	}
-	result := &IDsResult{Data: make([]string, 0, len(ids))}
-	for _, id := range ids {
-		result.Data = append(result.Data, uuid.UUID(id.Bytes).String())
+	external, err := s.repo.ListSavedExternalVacancyIDs(ctx, user)
+	if err != nil {
+		return nil, fmt.Errorf("saved: list external ids: %w", err)
 	}
-	return result, nil
+	return &IDsResult{Data: uuidStrings(ids), External: uuidStrings(external)}, nil
+}
+
+func uuidStrings(ids []pgtype.UUID) []string {
+	result := make([]string, 0, len(ids))
+	for _, id := range ids {
+		result = append(result, uuid.UUID(id.Bytes).String())
+	}
+	return result
 }
 
 func parseIDs(userID string, opportunityID string) (pgtype.UUID, pgtype.UUID, error) {

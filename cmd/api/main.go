@@ -218,6 +218,8 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Get("/saved", savedHandler.List)
 	accountGroup.Get("/saved/ids", savedHandler.IDs)
 	accountGroup.Put("/saved/:opportunityId", savedHandler.Save)
+	accountGroup.Put("/saved/external/:vacancyId", savedHandler.SaveExternal)
+	accountGroup.Delete("/saved/external/:vacancyId", savedHandler.UnsaveExternal)
 	accountGroup.Delete("/saved/:opportunityId", savedHandler.Unsave)
 	accountGroup.Get("/profile", profileHandler.Get)
 	accountGroup.Put("/profile", profileHandler.Update)

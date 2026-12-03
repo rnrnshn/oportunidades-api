@@ -51,6 +51,7 @@ type Querier interface {
 	CountPendingMentorshipSessions(ctx context.Context) (int64, error)
 	CountPendingReports(ctx context.Context) (int64, error)
 	CountReports(ctx context.Context) (int64, error)
+	CountSavedItems(ctx context.Context, userID pgtype.UUID) (int64, error)
 	CountSavedOpportunities(ctx context.Context, userID pgtype.UUID) (int64, error)
 	CountUniversities(ctx context.Context) (int64, error)
 	CountUserMatches(ctx context.Context, arg CountUserMatchesParams) (int64, error)
@@ -106,6 +107,7 @@ type Querier interface {
 	GiveConsent(ctx context.Context, arg GiveConsentParams) (StudentProfile, error)
 	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
 	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
+	IsActiveExternalVacancy(ctx context.Context, id pgtype.UUID) (bool, error)
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
 	ListAuditEventsForUser(ctx context.Context, targetUserID pgtype.UUID) ([]ListAuditEventsForUserRow, error)
@@ -129,6 +131,10 @@ type Querier interface {
 	ListRecentPendingReports(ctx context.Context) ([]Report, error)
 	ListRecentUnverifiedOpportunities(ctx context.Context) ([]Opportunity, error)
 	ListReports(ctx context.Context, arg ListReportsParams) ([]Report, error)
+	ListSavedExternalVacancyIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
+	// ListSavedItems returns saved catalogue opportunities and saved external vacancies, newest first.
+	// Saved external vacancies stay listed after they expire; hidden ones are left out.
+	ListSavedItems(ctx context.Context, arg ListSavedItemsParams) ([]ListSavedItemsRow, error)
 	ListSavedOpportunities(ctx context.Context, arg ListSavedOpportunitiesParams) ([]ListSavedOpportunitiesRow, error)
 	ListSavedOpportunityIDs(ctx context.Context, userID pgtype.UUID) ([]pgtype.UUID, error)
 	ListUniversities(ctx context.Context, arg ListUniversitiesParams) ([]University, error)
@@ -163,6 +169,7 @@ type Querier interface {
 	RevokeRefreshToken(ctx context.Context, id pgtype.UUID) error
 	RevokeUserInvite(ctx context.Context, id pgtype.UUID) (UserInvite, error)
 	RotateUserInviteToken(ctx context.Context, arg RotateUserInviteTokenParams) (UserInvite, error)
+	SaveExternalVacancy(ctx context.Context, arg SaveExternalVacancyParams) error
 	SaveOpportunity(ctx context.Context, arg SaveOpportunityParams) error
 	SetJobSourceActive(ctx context.Context, arg SetJobSourceActiveParams) (JobSource, error)
 	SetUniversityVerified(ctx context.Context, arg SetUniversityVerifiedParams) (University, error)
@@ -170,6 +177,7 @@ type Querier interface {
 	SoftDeleteUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) error
 	TouchExternalVacancies(ctx context.Context, arg TouchExternalVacanciesParams) error
 	UnpublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
+	UnsaveExternalVacancy(ctx context.Context, arg UnsaveExternalVacancyParams) error
 	UnsaveOpportunity(ctx context.Context, arg UnsaveOpportunityParams) error
 	UpdateArticle(ctx context.Context, arg UpdateArticleParams) (Article, error)
 	UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Course, error)

@@ -20,10 +20,13 @@ type mockRepository struct {
 	published bool
 	saved     []queries.SaveOpportunityParams
 	unsaved   []queries.UnsaveOpportunityParams
-	rows      []queries.ListSavedOpportunitiesRow
-	listArgs  queries.ListSavedOpportunitiesParams
+	rows      []queries.ListSavedItemsRow
+	listArgs  queries.ListSavedItemsParams
 	total     int64
 	ids       []pgtype.UUID
+	external  []pgtype.UUID
+	active    bool
+	savedExt  []queries.SaveExternalVacancyParams
 }
 
 func (m *mockRepository) IsPublishedOpportunity(context.Context, pgtype.UUID) (bool, error) {
@@ -37,12 +40,25 @@ func (m *mockRepository) UnsaveOpportunity(_ context.Context, p queries.UnsaveOp
 	m.unsaved = append(m.unsaved, p)
 	return nil
 }
-func (m *mockRepository) ListSavedOpportunities(_ context.Context, p queries.ListSavedOpportunitiesParams) ([]queries.ListSavedOpportunitiesRow, error) {
+func (m *mockRepository) ListSavedItems(_ context.Context, p queries.ListSavedItemsParams) ([]queries.ListSavedItemsRow, error) {
 	m.listArgs = p
 	return m.rows, nil
 }
-func (m *mockRepository) CountSavedOpportunities(context.Context, pgtype.UUID) (int64, error) {
+func (m *mockRepository) CountSavedItems(context.Context, pgtype.UUID) (int64, error) {
 	return m.total, nil
+}
+func (m *mockRepository) IsActiveExternalVacancy(context.Context, pgtype.UUID) (bool, error) {
+	return m.active, nil
+}
+func (m *mockRepository) SaveExternalVacancy(_ context.Context, p queries.SaveExternalVacancyParams) error {
+	m.savedExt = append(m.savedExt, p)
+	return nil
+}
+func (m *mockRepository) UnsaveExternalVacancy(context.Context, queries.UnsaveExternalVacancyParams) error {
+	return nil
+}
+func (m *mockRepository) ListSavedExternalVacancyIDs(context.Context, pgtype.UUID) ([]pgtype.UUID, error) {
+	return m.external, nil
 }
 func (m *mockRepository) ListSavedOpportunityIDs(context.Context, pgtype.UUID) ([]pgtype.UUID, error) {
 	return m.ids, nil
@@ -77,32 +93,35 @@ func TestSaveRejectsUnpublishedOrInvalid(t *testing.T) {
 	}
 }
 
-func TestListMapsOpportunitiesAndClampsPagination(t *testing.T) {
-	oppID := uuid.New()
+func TestListMapsBothKindsAndClampsPagination(t *testing.T) {
+	oppID, extID := uuid.New(), uuid.New()
 	repo := &mockRepository{
-		rows:  []queries.ListSavedOpportunitiesRow{{Opportunity: queries.Opportunity{ID: pgID(oppID), Slug: "bolsa", Title: "Bolsa", IsActive: true, Verified: true}}},
-		total: 1,
+		rows: []queries.ListSavedItemsRow{
+			{Kind: "opportunity", ID: pgID(oppID), Slug: "bolsa", Title: "Bolsa", Type: "bolsa", Status: "active"},
+			{Kind: "external", ID: pgID(extID), Title: "Analista", Type: "emprego", Url: "https://njobs.co.mz/vaga/a/", Status: "expired"},
+		},
+		total: 2,
 	}
 
 	result, err := NewService(repo).List(context.Background(), uuid.NewString(), 0, 500)
 	if err != nil {
 		t.Fatalf("list returned error: %v", err)
 	}
-	if len(result.Data) != 1 || result.Data[0].ID != oppID.String() || result.Data[0].Slug != "bolsa" {
+	if len(result.Data) != 2 || result.Data[0].ID != oppID.String() || result.Data[0].Slug != "bolsa" || result.Data[1].Kind != "external" || result.Data[1].URL == "" || result.Data[1].Status != "expired" {
 		t.Fatalf("unexpected data: %+v", result.Data)
 	}
-	if repo.listArgs.Limit != maxPerPage || repo.listArgs.Offset != 0 || result.Meta.Page != 1 || result.Meta.TotalPages != 1 {
+	if repo.listArgs.RowLimit != maxPerPage || repo.listArgs.RowOffset != 0 || result.Meta.Page != 1 || result.Meta.TotalPages != 1 {
 		t.Fatalf("unexpected pagination: args=%+v meta=%+v", repo.listArgs, result.Meta)
 	}
 }
 
 func TestIDs(t *testing.T) {
-	a, b := uuid.New(), uuid.New()
-	result, err := NewService(&mockRepository{ids: []pgtype.UUID{pgID(a), pgID(b)}}).IDs(context.Background(), uuid.NewString())
+	a, b, e := uuid.New(), uuid.New(), uuid.New()
+	result, err := NewService(&mockRepository{ids: []pgtype.UUID{pgID(a), pgID(b)}, external: []pgtype.UUID{pgID(e)}}).IDs(context.Background(), uuid.NewString())
 	if err != nil {
 		t.Fatalf("ids returned error: %v", err)
 	}
-	if len(result.Data) != 2 || result.Data[0] != a.String() || result.Data[1] != b.String() {
+	if len(result.Data) != 2 || result.Data[0] != a.String() || result.Data[1] != b.String() || len(result.External) != 1 || result.External[0] != e.String() {
 		t.Fatalf("unexpected ids: %+v", result.Data)
 	}
 }
@@ -129,6 +148,39 @@ func TestHandlerSaveStatusCodes(t *testing.T) {
 			}
 			if res.StatusCode != tc.want {
 				t.Fatalf("expected %d, got %d", tc.want, res.StatusCode)
+			}
+		})
+	}
+}
+
+func TestSaveExternalRequiresActiveVacancy(t *testing.T) {
+	cases := map[string]struct {
+		active bool
+		id     string
+		want   int
+	}{
+		"active":   {true, uuid.NewString(), http.StatusNoContent},
+		"inactive": {false, uuid.NewString(), http.StatusNotFound},
+		"bad id":   {true, "not-a-uuid", http.StatusNotFound},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := &mockRepository{active: tc.active}
+			handler := NewHandler(NewService(repo))
+			app := fiber.New(fiber.Config{ErrorHandler: apierror.Handler})
+			app.Put("/saved/external/:vacancyId", func(c *fiber.Ctx) error {
+				c.Locals("auth_user", appauth.AuthenticatedUser{ID: uuid.NewString(), Role: "user"})
+				return handler.SaveExternal(c)
+			})
+			res, err := app.Test(httptest.NewRequest(http.MethodPut, "/saved/external/"+tc.id, nil))
+			if err != nil {
+				t.Fatalf("request failed: %v", err)
+			}
+			if res.StatusCode != tc.want {
+				t.Fatalf("expected %d, got %d", tc.want, res.StatusCode)
+			}
+			if tc.want == http.StatusNoContent && len(repo.savedExt) != 1 {
+				t.Fatal("vacancy not saved")
 			}
 		})
 	}

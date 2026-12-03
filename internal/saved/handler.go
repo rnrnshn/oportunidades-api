@@ -74,6 +74,35 @@ func (h *Handler) Unsave(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+func (h *Handler) SaveExternal(c *fiber.Ctx) error {
+	user, ok := appauth.CurrentUser(c)
+	if !ok {
+		return apierror.Unauthorized("Token inválido.")
+	}
+	if err := h.service.SaveExternal(c.UserContext(), user.ID, strings.TrimSpace(c.Params("vacancyId"))); err != nil {
+		return handleExternalError(err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (h *Handler) UnsaveExternal(c *fiber.Ctx) error {
+	user, ok := appauth.CurrentUser(c)
+	if !ok {
+		return apierror.Unauthorized("Token inválido.")
+	}
+	if err := h.service.UnsaveExternal(c.UserContext(), user.ID, strings.TrimSpace(c.Params("vacancyId"))); err != nil {
+		return handleExternalError(err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func handleExternalError(err error) error {
+	if errors.Is(err, ErrNotFound) {
+		return apierror.NotFound("Vaga não encontrada.")
+	}
+	return err
+}
+
 func handleError(err error) error {
 	if errors.Is(err, ErrNotFound) {
 		return apierror.NotFound("Oportunidade não encontrada.")
