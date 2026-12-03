@@ -34,17 +34,33 @@ compose() {
 	timeout 900 docker compose --project-directory "$root" --env-file "$root/.env.production" -f "$root/compose.production.yml" -f "$root/oportunidades-docker.override.yml" "$@"
 }
 
+# The worker is built from the API source, so an API deploy also recreates it once the server compose defines it.
+services() {
+	printf '%s\n' "$service"
+	if [ "$service" = "api" ] && compose config --services | grep -Fxq worker; then
+		printf '%s\n' worker
+	fi
+}
+
 start_service() {
-	compose build "$service" || return 1
+	local name
+	for name in $(services); do
+		compose build "$name" || return 1
+	done
 	if [ "$service" = "api" ]; then
 		compose run --rm migrate </dev/null || return 1
 	fi
-	compose up -d --no-deps --force-recreate "$service"
+	for name in $(services); do
+		compose up -d --no-deps --force-recreate "$name" || return 1
+	done
 }
 
 restore_service() {
-	compose build "$service" || return 1
-	compose up -d --no-deps --force-recreate "$service"
+	local name
+	for name in $(services); do
+		compose build "$name" || return 1
+		compose up -d --no-deps --force-recreate "$name" || return 1
+	done
 }
 
 healthy() {
@@ -114,6 +130,6 @@ fi
 
 rm -rf "$previous"
 test "$(<"$app/REVISION")" = "$revision"
-compose ps "$service"
+compose ps $(services)
 echo "Deployed $service at $revision"
 REMOTE

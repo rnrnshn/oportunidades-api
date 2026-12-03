@@ -28,6 +28,8 @@ type Querier interface {
 	AdminUserExistsByEmail(ctx context.Context, lower string) (bool, error)
 	AdminUserTabCounts(ctx context.Context) (AdminUserTabCountsRow, error)
 	ArchiveArticle(ctx context.Context, id pgtype.UUID) (Article, error)
+	// ClaimWorkerRun takes the lease when it has expired. The new attempts value is the fencing token for renew and finish.
+	ClaimWorkerRun(ctx context.Context, arg ClaimWorkerRunParams) (int32, error)
 	ConsumeAuthActionToken(ctx context.Context, id pgtype.UUID) error
 	CountArticles(ctx context.Context) (int64, error)
 	CountCMSArticles(ctx context.Context) (int64, error)
@@ -58,6 +60,8 @@ type Querier interface {
 	CreateUserInvite(ctx context.Context, arg CreateUserInviteParams) (UserInvite, error)
 	DeactivateOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	DeactivateUser(ctx context.Context, id pgtype.UUID) (User, error)
+	EnsureWorkerRun(ctx context.Context, arg EnsureWorkerRunParams) error
+	FinishWorkerRun(ctx context.Context, arg FinishWorkerRunParams) (int64, error)
 	GetArticleByID(ctx context.Context, id pgtype.UUID) (Article, error)
 	GetArticleBySlug(ctx context.Context, slug string) (Article, error)
 	GetAuthActionTokenByHash(ctx context.Context, arg GetAuthActionTokenByHashParams) (AuthActionToken, error)
@@ -75,6 +79,7 @@ type Querier interface {
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	GetUserInviteByID(ctx context.Context, id pgtype.UUID) (UserInvite, error)
 	GetUserInviteByTokenHash(ctx context.Context, tokenHash string) (UserInvite, error)
+	GetWorkerRunStatus(ctx context.Context, arg GetWorkerRunStatusParams) (string, error)
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
 	ListAuditEventsForUser(ctx context.Context, targetUserID pgtype.UUID) ([]ListAuditEventsForUserRow, error)
@@ -100,6 +105,7 @@ type Querier interface {
 	PendingUserInviteExists(ctx context.Context, lower string) (bool, error)
 	PublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
 	RejectOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
+	RenewWorkerRun(ctx context.Context, arg RenewWorkerRunParams) (int64, error)
 	ReportCourseExists(ctx context.Context, id pgtype.UUID) (bool, error)
 	ReportOpportunityExists(ctx context.Context, id pgtype.UUID) (bool, error)
 	ReportUniversityExists(ctx context.Context, id pgtype.UUID) (bool, error)

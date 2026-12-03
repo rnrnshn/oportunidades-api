@@ -1,0 +1,125 @@
+// Command worker runs the student matching background work: the daily global
+// steps (discover, enqueue, plan_digests, cleanup) and the per-tick loops
+// (student matching queue, digest sender). See docs/plans/student-matching.md.
+package main
+
+import (
+	"context"
+	"flag"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo; Africa/Maputo must be embedded.
+
+	"github.com/rs/zerolog"
+
+	"github.com/rnrnshn/oportunidades-api/internal/worker"
+	"github.com/rnrnshn/oportunidades-api/pkg/db"
+)
+
+func main() {
+	once := flag.Bool("once", false, "run one tick (or one --step) and exit")
+	stepName := flag.String("step", "", "with --once: run only this step or loop, ignoring the run hour")
+	dryRun := flag.Bool("dry-run", false, "keep run state in memory and tell steps not to write or send")
+	flag.Parse()
+
+	log := newLogger()
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		log.Fatal().Err(err).Msg("refusing to start")
+	}
+	if *stepName != "" && !*once {
+		log.Fatal().Msg("--step requires --once")
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if !cfg.Enabled && !*once {
+		log.Info().Msg("worker disabled (WORKER_ENABLED=false); idling until stopped")
+		<-ctx.Done()
+		return
+	}
+
+	pool, err := db.Connect(ctx, getEnv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/oportunidades?sslmode=disable"))
+	if err != nil {
+		log.Fatal().Err(err).Msg("failed to connect to database")
+	}
+	defer pool.Close()
+
+	var store worker.Store = worker.NewPostgresStore(pool)
+	if *dryRun {
+		store = worker.NewMemoryStore(time.Now)
+		ctx = worker.WithDryRun(ctx)
+		log.Info().Msg("dry run: run state kept in memory; steps must not write or send")
+	}
+
+	steps, loops := buildSteps(log)
+	scheduler := worker.NewScheduler(store, worker.Config{Location: cfg.Location, RunHour: cfg.RunHour}, steps, loops, log)
+
+	if *once {
+		if *stepName != "" {
+			if err := scheduler.RunStep(ctx, *stepName); err != nil {
+				log.Fatal().Err(err).Msg("step failed")
+			}
+			return
+		}
+		scheduler.Tick(ctx)
+		return
+	}
+
+	log.Info().Int("run_hour", cfg.RunHour).Dur("tick", cfg.Tick).Str("time_zone", cfg.Location.String()).Msg("worker started")
+	ticker := time.NewTicker(cfg.Tick)
+	defer ticker.Stop()
+	for {
+		scheduler.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			log.Info().Msg("worker stopped")
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// buildSteps wires the daily steps and loops. Each one is a placeholder until
+// its story lands: discover (M5), enqueue and match (M7), plan_digests and
+// send_digests (M10), cleanup (M5/M10).
+func buildSteps(log zerolog.Logger) ([]worker.DailyStep, []worker.Loop) {
+	pending := func(name string) func(context.Context, time.Time) error {
+		return func(context.Context, time.Time) error {
+			log.Debug().Str("step", name).Msg("step not implemented yet")
+			return nil
+		}
+	}
+	idle := func(context.Context) error { return nil }
+
+	steps := []worker.DailyStep{
+		{Name: "discover", Run: pending("discover")},
+		{Name: "enqueue", After: "discover", Fallback: 2 * time.Hour, Run: pending("enqueue")},
+		{Name: "plan_digests", After: "enqueue", Fallback: 4 * time.Hour, Run: pending("plan_digests")},
+		{Name: "cleanup", Run: pending("cleanup")},
+	}
+	loops := []worker.Loop{
+		{Name: "match", Run: idle},
+		{Name: "send_digests", Run: idle},
+	}
+	return steps, loops
+}
+
+func newLogger() zerolog.Logger {
+	logger := zerolog.New(os.Stdout).With().Timestamp().Logger()
+	if strings.EqualFold(getEnv("ENV", "development"), "development") {
+		logger = logger.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
+	}
+	return logger
+}
+
+func getEnv(key string, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
