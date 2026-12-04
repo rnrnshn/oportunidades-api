@@ -255,3 +255,33 @@ func TestDryRunContext(t *testing.T) {
 		t.Fatal("dry-run context not detected")
 	}
 }
+
+func TestReadyConditionWaitsUntilFallback(t *testing.T) {
+	clock := &fakeClock{now: at(4, 6, 0)}
+	rec := &recorder{}
+	ready := false
+	scheduler := newTestScheduler(clock, NewMemoryStore(clock.Now), []DailyStep{
+		{Name: "plan_digests", Fallback: 4 * time.Hour, Ready: func(context.Context) (bool, error) { return ready, nil }, Run: rec.step("plan_digests", nil)},
+	}, nil)
+
+	scheduler.Tick(context.Background())
+	if got := rec.count("plan_digests@2026-12-04"); got != 0 {
+		t.Fatal("ran while not ready")
+	}
+	ready = true
+	clock.Set(at(4, 6, 15))
+	scheduler.Tick(context.Background())
+	if got := rec.count("plan_digests@2026-12-04"); got != 1 {
+		t.Fatalf("ran %d times once ready, want 1", got)
+	}
+
+	other := &recorder{}
+	late := newTestScheduler(clock, NewMemoryStore(clock.Now), []DailyStep{
+		{Name: "plan_digests", Fallback: 4 * time.Hour, Ready: func(context.Context) (bool, error) { return false, nil }, Run: other.step("plan_digests", nil)},
+	}, nil)
+	clock.Set(at(4, 10, 0))
+	late.Tick(context.Background())
+	if got := other.count("plan_digests@2026-12-04"); got != 1 {
+		t.Fatalf("fallback did not override readiness: %d", got)
+	}
+}

@@ -20,9 +20,11 @@ import (
 	appauth "github.com/rnrnshn/oportunidades-api/internal/auth"
 	appcatalog "github.com/rnrnshn/oportunidades-api/internal/catalog"
 	appcms "github.com/rnrnshn/oportunidades-api/internal/cms"
+	appdigest "github.com/rnrnshn/oportunidades-api/internal/digest"
 	appdiscovery "github.com/rnrnshn/oportunidades-api/internal/discovery"
 	appmatching "github.com/rnrnshn/oportunidades-api/internal/matching"
 	appmentorship "github.com/rnrnshn/oportunidades-api/internal/mentorship"
+	appnotifications "github.com/rnrnshn/oportunidades-api/internal/notifications"
 	appopportunities "github.com/rnrnshn/oportunidades-api/internal/opportunities"
 	appprofile "github.com/rnrnshn/oportunidades-api/internal/profile"
 	appreports "github.com/rnrnshn/oportunidades-api/internal/reports"
@@ -187,6 +189,8 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	uploadsHandler := appuploads.NewHandler(uploadsService)
 	// The real LLM client is wired when the matching stories are done; until then CV parsing reports unavailable.
 	discoveryHandler := appdiscovery.NewHandler(appdiscovery.NewService(queries.New(pool), appdiscovery.Config{LLM: llm.Unconfigured{}, Drafts: cmsService, Log: log}))
+	notificationsHandler := appnotifications.NewHandler(queries.New(pool))
+	unsubscribeHandler := appdigest.NewUnsubscribeHandler(appdigest.NewPostgresUnsubscriber(pool), getEnv("JWT_SECRET", "change-me"), getEnv("APP_PUBLIC_URL", "http://localhost:3000"))
 	matchesHandler := appmatching.NewHandler(queries.New(pool), getEnvAsInt("MATCH_MIN_SCORE", 60))
 	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llm.Unconfigured{})))
 	perUser := func(c *fiber.Ctx) string {
@@ -228,8 +232,17 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Delete("/profile/consent", profileHandler.WithdrawConsent)
 	accountGroup.Post("/profile/cv/parse", appmiddleware.RateLimitBy(5, time.Hour, perUser), appmiddleware.WriteErrors, profileHandler.ParseCV)
 	accountGroup.Get("/matches", matchesHandler.List)
+	accountGroup.Get("/notifications", notificationsHandler.List)
+	accountGroup.Get("/notifications/unread-count", notificationsHandler.UnreadCount)
+	accountGroup.Post("/notifications/read-all", notificationsHandler.MarkAllRead)
+	accountGroup.Post("/notifications/:id/read", notificationsHandler.MarkRead)
 	accountGroup.Patch("/matches/:id", matchesHandler.UpdateStatus)
 	accountGroup.Post("/matches/refresh", appmiddleware.RateLimitBy(1, 6*time.Hour, perUser), appmiddleware.WriteErrors, matchesHandler.Refresh)
+
+	// One-click unsubscribe from the daily digest; the signed token identifies the user.
+	emailGroup := v1.Group("/email", appmiddleware.RateLimit(30, time.Minute))
+	emailGroup.Get("/unsubscribe", unsubscribeHandler.Page)
+	emailGroup.Post("/unsubscribe", unsubscribeHandler.OneClick)
 
 	cmsGroup := v1.Group("/cms", appauth.RequireRole(authService, "cms_partner", "admin"))
 	cmsGroup.Get("/articles", cmsHandler.ListArticles)

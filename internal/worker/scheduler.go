@@ -34,7 +34,9 @@ type DailyStep struct {
 	After string
 	// Fallback starts the step this long after the run hour even if After is not done. Zero means wait.
 	Fallback time.Duration
-	Run      func(ctx context.Context, runDate time.Time) error
+	// Ready is an extra condition checked before the fallback time, for example "the matching queue is empty".
+	Ready func(ctx context.Context) (bool, error)
+	Run   func(ctx context.Context, runDate time.Time) error
 }
 
 // Loop runs on every tick, independent of the daily steps.
@@ -127,14 +129,20 @@ func (s *Scheduler) runIfDue(ctx context.Context, step DailyStep, runDate, now, 
 	if status == StatusDone {
 		return nil
 	}
+	fallbackReached := step.Fallback > 0 && !now.Before(runStart.Add(step.Fallback))
 	if step.After != "" {
 		afterStatus, err := s.store.RunStatus(ctx, step.After, runDate)
 		if err != nil {
 			return err
 		}
-		fallbackReached := step.Fallback > 0 && !now.Before(runStart.Add(step.Fallback))
 		if afterStatus != StatusDone && !fallbackReached {
 			return nil
+		}
+	}
+	if step.Ready != nil && !fallbackReached {
+		ready, err := step.Ready(ctx)
+		if err != nil || !ready {
+			return err
 		}
 	}
 	_, err = s.claimAndRun(ctx, step, runDate)

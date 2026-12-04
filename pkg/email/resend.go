@@ -43,6 +43,7 @@ type ResendSender struct {
 	apiKey     string
 	from       string
 	httpClient *http.Client
+	baseURL    string // tests point this at a fake server; empty means Resend
 }
 
 func NewResendSender(apiKey string, from string) *ResendSender {

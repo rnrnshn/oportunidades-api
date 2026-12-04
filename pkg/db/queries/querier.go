@@ -32,6 +32,8 @@ type Querier interface {
 	CancelPendingDigests(ctx context.Context, userID pgtype.UUID) error
 	// ClaimDueStudent leases the oldest due student. SKIP LOCKED keeps two workers off the same student.
 	ClaimDueStudent(ctx context.Context) (ClaimDueStudentRow, error)
+	// ClaimSendableDigest locks one digest that may be sent now, with what the send-time check needs.
+	ClaimSendableDigest(ctx context.Context) (ClaimSendableDigestRow, error)
 	// ClaimWorkerRun takes the lease when it has expired. The new attempts value is the fencing token for renew and finish.
 	ClaimWorkerRun(ctx context.Context, arg ClaimWorkerRunParams) (int32, error)
 	// CompleteStudentMatch records a finished batch. match_due_at changes only if no newer request arrived (compare-and-set).
@@ -43,6 +45,8 @@ type Querier interface {
 	CountCMSOpportunities(ctx context.Context) (int64, error)
 	CountCMSUniversities(ctx context.Context) (int64, error)
 	CountCourses(ctx context.Context) (int64, error)
+	// CountDueStudents counts eligible students still queued for matching (plan_digests waits for zero).
+	CountDueStudents(ctx context.Context) (int64, error)
 	CountExternalVacancies(ctx context.Context, arg CountExternalVacanciesParams) (int64, error)
 	CountInAppNotifiedSince(ctx context.Context, arg CountInAppNotifiedSinceParams) (int64, error)
 	CountMentors(ctx context.Context) (int64, error)
@@ -54,6 +58,7 @@ type Querier interface {
 	CountSavedItems(ctx context.Context, userID pgtype.UUID) (int64, error)
 	CountSavedOpportunities(ctx context.Context, userID pgtype.UUID) (int64, error)
 	CountUniversities(ctx context.Context) (int64, error)
+	CountUnreadNotifications(ctx context.Context, userID pgtype.UUID) (int64, error)
 	CountUserMatches(ctx context.Context, arg CountUserMatchesParams) (int64, error)
 	CreateArticle(ctx context.Context, arg CreateArticleParams) (Article, error)
 	CreateAuditEvent(ctx context.Context, arg CreateAuditEventParams) error
@@ -70,6 +75,8 @@ type Querier interface {
 	CreateUserInvite(ctx context.Context, arg CreateUserInviteParams) (UserInvite, error)
 	DeactivateOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	DeactivateUser(ctx context.Context, id pgtype.UUID) (User, error)
+	DeleteOldDigestDeliveries(ctx context.Context) (int64, error)
+	DeleteOldWorkerRuns(ctx context.Context) (int64, error)
 	DeleteStudentProfile(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserDigestDeliveries(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserMatchNotifications(ctx context.Context, userID pgtype.UUID) error
@@ -79,6 +86,9 @@ type Querier interface {
 	EnsureWorkerRun(ctx context.Context, arg EnsureWorkerRunParams) error
 	// ExpireExternalVacancies expires vacancies past their deadline or missing from their source for 3 days.
 	ExpireExternalVacancies(ctx context.Context) (int64, error)
+	// ExpireStaleDigests stops retries 20 h after the first attempt (inside Resend's 24 h key window)
+	// and frees the matches for a later digest.
+	ExpireStaleDigests(ctx context.Context) (int64, error)
 	FailStudentMatch(ctx context.Context, arg FailStudentMatchParams) error
 	FinishWorkerRun(ctx context.Context, arg FinishWorkerRunParams) (int64, error)
 	GetArticleByID(ctx context.Context, id pgtype.UUID) (Article, error)
@@ -107,6 +117,7 @@ type Querier interface {
 	GiveConsent(ctx context.Context, arg GiveConsentParams) (StudentProfile, error)
 	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
 	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
+	InsertDigestDelivery(ctx context.Context, arg InsertDigestDeliveryParams) (int64, error)
 	IsActiveExternalVacancy(ctx context.Context, id pgtype.UUID) (bool, error)
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
@@ -119,6 +130,11 @@ type Querier interface {
 	ListCatalogueCandidates(ctx context.Context, arg ListCatalogueCandidatesParams) ([]ListCatalogueCandidatesRow, error)
 	ListCourses(ctx context.Context, arg ListCoursesParams) ([]Course, error)
 	ListCoursesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]Course, error)
+	// ListDigestMatches returns the matches for one student's digest (Matching rule 9), best first.
+	ListDigestMatches(ctx context.Context, arg ListDigestMatchesParams) ([]ListDigestMatchesRow, error)
+	// ListDigestRecipients returns students who want the digest, have no digest row for the date,
+	// and have at least one match that fits Matching rule 9.
+	ListDigestRecipients(ctx context.Context, arg ListDigestRecipientsParams) ([]ListDigestRecipientsRow, error)
 	ListExternalCandidates(ctx context.Context, arg ListExternalCandidatesParams) ([]ListExternalCandidatesRow, error)
 	ListExternalVacancies(ctx context.Context, arg ListExternalVacanciesParams) ([]ExternalVacancy, error)
 	ListJobSources(ctx context.Context) ([]JobSource, error)
@@ -126,6 +142,7 @@ type Querier interface {
 	ListKnownVacancyURLs(ctx context.Context, urls []string) ([]ListKnownVacancyURLsRow, error)
 	ListMentors(ctx context.Context, arg ListMentorsParams) ([]ListMentorsRow, error)
 	ListMentorshipSessionsForUser(ctx context.Context, arg ListMentorshipSessionsForUserParams) ([]MentorshipSession, error)
+	ListNotifications(ctx context.Context, userID pgtype.UUID) ([]ListNotificationsRow, error)
 	ListOpportunities(ctx context.Context, arg ListOpportunitiesParams) ([]Opportunity, error)
 	ListPendingUserInvites(ctx context.Context) ([]ListPendingUserInvitesRow, error)
 	ListRecentPendingReports(ctx context.Context) ([]Report, error)
@@ -143,12 +160,21 @@ type Querier interface {
 	// ListUserMatches returns visible matches (score at or above the threshold) whose item is still open.
 	ListUserMatches(ctx context.Context, arg ListUserMatchesParams) ([]ListUserMatchesRow, error)
 	LockStudentForWrite(ctx context.Context, userID pgtype.UUID) (LockStudentForWriteRow, error)
+	MarkAllNotificationsRead(ctx context.Context, userID pgtype.UUID) error
+	// MarkDigestFinal ends a digest without a send (cancelled) or after an error that must not be retried (failed),
+	// and frees its matches for a later digest.
+	MarkDigestFinal(ctx context.Context, arg MarkDigestFinalParams) error
+	MarkDigestRetry(ctx context.Context, arg MarkDigestRetryParams) error
+	MarkDigestSent(ctx context.Context, arg MarkDigestSentParams) error
 	MarkExternalVacancyPromoted(ctx context.Context, arg MarkExternalVacancyPromotedParams) (ExternalVacancy, error)
 	// MarkInAppNotified flags new visible matches for the in-app notice and returns how many were flagged.
 	MarkInAppNotified(ctx context.Context, arg MarkInAppNotifiedParams) (int64, error)
+	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkUserEmailVerified(ctx context.Context, id pgtype.UUID) (User, error)
 	PendingUserInviteExists(ctx context.Context, lower string) (bool, error)
 	PublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
+	// Cleanup (loop D): student-matching data of soft-deleted users, and old digest and run rows.
+	PurgeDeletedUsersMatchingData(ctx context.Context) (int64, error)
 	PurgeExternalVacancies(ctx context.Context) (int64, error)
 	PurgeSkippedVacancyURLs(ctx context.Context) (int64, error)
 	RecordJobSourceFailure(ctx context.Context, arg RecordJobSourceFailureParams) error
@@ -172,6 +198,7 @@ type Querier interface {
 	SaveExternalVacancy(ctx context.Context, arg SaveExternalVacancyParams) error
 	SaveOpportunity(ctx context.Context, arg SaveOpportunityParams) error
 	SetJobSourceActive(ctx context.Context, arg SetJobSourceActiveParams) (JobSource, error)
+	SetMatchesDigestDate(ctx context.Context, arg SetMatchesDigestDateParams) error
 	SetUniversityVerified(ctx context.Context, arg SetUniversityVerifiedParams) (University, error)
 	SoftDeleteUniversityFeesByUniversityID(ctx context.Context, universityID pgtype.UUID) error
 	SoftDeleteUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) error
@@ -179,6 +206,8 @@ type Querier interface {
 	UnpublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
 	UnsaveExternalVacancy(ctx context.Context, arg UnsaveExternalVacancyParams) error
 	UnsaveOpportunity(ctx context.Context, arg UnsaveOpportunityParams) error
+	// UnsubscribeFromDigest turns the digest off for a student (one-click unsubscribe).
+	UnsubscribeFromDigest(ctx context.Context, userID pgtype.UUID) (int64, error)
 	UpdateArticle(ctx context.Context, arg UpdateArticleParams) (Article, error)
 	UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Course, error)
 	UpdateMatchStatus(ctx context.Context, arg UpdateMatchStatusParams) (UpdateMatchStatusRow, error)

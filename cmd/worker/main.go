@@ -15,11 +15,13 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/rnrnshn/oportunidades-api/internal/digest"
 	"github.com/rnrnshn/oportunidades-api/internal/discovery"
 	"github.com/rnrnshn/oportunidades-api/internal/matching"
 	"github.com/rnrnshn/oportunidades-api/internal/worker"
 	"github.com/rnrnshn/oportunidades-api/pkg/db"
 	"github.com/rnrnshn/oportunidades-api/pkg/db/queries"
+	"github.com/rnrnshn/oportunidades-api/pkg/email"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
 )
 
@@ -63,7 +65,18 @@ func main() {
 	// The LLM provider client is added with M11; until then discover skips and cleanup still runs.
 	discoveryService := discovery.NewService(queries.New(pool), discovery.Config{LLM: llm.Unconfigured{}, Log: log})
 	matchingService := matching.NewService(matching.NewPostgresStore(pool), matching.NewLLMRanker(llm.Unconfigured{}), matching.Config{MinScore: cfg.MatchMinScore, Location: cfg.Location, Log: log})
-	steps, loops := buildSteps(log, discoveryService, matchingService)
+	// Without a Resend key nothing is sent; digests stay pending until the key is set.
+	var sender digest.Sender
+	if key := getEnv("RESEND_API_KEY", ""); key != "" {
+		sender = email.NewResendSender(key, getEnv("EMAIL_FROM", ""))
+	}
+	digestService := digest.NewService(digest.NewPostgresStore(pool), sender, digest.Config{
+		MinScore: cfg.MatchMinScore, Location: cfg.Location, Log: log,
+		AppPublicURL:      getEnv("APP_PUBLIC_URL", "http://localhost:3000"),
+		APIPublicURL:      getEnv("API_PUBLIC_URL", "http://localhost:8080"),
+		UnsubscribeSecret: getEnv("JWT_SECRET", "change-me"),
+	})
+	steps, loops := buildSteps(discoveryService, matchingService, digestService)
 	scheduler := worker.NewScheduler(store, worker.Config{Location: cfg.Location, RunHour: cfg.RunHour}, steps, loops, log)
 
 	if *once {
@@ -91,26 +104,23 @@ func main() {
 	}
 }
 
-// buildSteps wires the daily steps and loops. plan_digests and send_digests are
-// placeholders until M10.
-func buildSteps(log zerolog.Logger, discoveryService *discovery.Service, matchingService *matching.Service) ([]worker.DailyStep, []worker.Loop) {
-	pending := func(name string) func(context.Context, time.Time) error {
-		return func(context.Context, time.Time) error {
-			log.Debug().Str("step", name).Msg("step not implemented yet")
-			return nil
+// buildSteps wires the daily steps and the per-tick loops.
+func buildSteps(discoveryService *discovery.Service, matchingService *matching.Service, digestService *digest.Service) ([]worker.DailyStep, []worker.Loop) {
+	cleanup := func(ctx context.Context, runDate time.Time) error {
+		if err := discoveryService.Cleanup(ctx, runDate); err != nil {
+			return err
 		}
+		return digestService.Cleanup(ctx, runDate)
 	}
-	idle := func(context.Context) error { return nil }
-
 	steps := []worker.DailyStep{
 		{Name: "discover", Run: discoveryService.Discover},
 		{Name: "enqueue", After: "discover", Fallback: 2 * time.Hour, Run: matchingService.Enqueue},
-		{Name: "plan_digests", After: "enqueue", Fallback: 4 * time.Hour, Run: pending("plan_digests")},
-		{Name: "cleanup", Run: discoveryService.Cleanup},
+		{Name: "plan_digests", After: "enqueue", Fallback: 4 * time.Hour, Ready: digestService.Ready, Run: digestService.Plan},
+		{Name: "cleanup", Run: cleanup},
 	}
 	loops := []worker.Loop{
 		{Name: "match", Run: matchingService.MatchLoop},
-		{Name: "send_digests", Run: idle},
+		{Name: "send_digests", Run: digestService.SendLoop},
 	}
 	return steps, loops
 }
