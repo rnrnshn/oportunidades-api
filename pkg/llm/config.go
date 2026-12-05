@@ -5,14 +5,15 @@ import (
 	"strings"
 )
 
-const defaultAnthropicModel = "claude-opus-5"
+// Sonnet 5 matched Opus 5 on the live checks (CV, extraction, ranking) at 40% of the price.
+const defaultAnthropicModel = "claude-sonnet-5"
 
 // FromEnv builds the provider client named by LLM_PROVIDER ("anthropic", "openai", or
 // empty for none). Switching provider is an env change and a restart. configured is false
 // when no provider is set, so features report themselves unavailable instead of failing.
 //
 //	LLM_PROVIDER       anthropic | openai | (empty)
-//	LLM_MODEL          model ID; defaults to claude-opus-5 for anthropic, required for openai
+//	LLM_MODEL          model ID; defaults to claude-sonnet-5 for anthropic, required for openai
 //	LLM_EFFORT         optional effort for anthropic (low, medium, high, xhigh, max)
 //	ANTHROPIC_API_KEY  required for anthropic
 //	OPENAI_API_KEY     required for openai

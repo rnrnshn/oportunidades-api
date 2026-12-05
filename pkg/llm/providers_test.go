@@ -181,7 +181,7 @@ func TestFromEnv(t *testing.T) {
 	if _, err := client.Generate(context.Background(), Request{}); !errors.Is(err, ErrNotConfigured) {
 		t.Fatal("empty provider must stay unconfigured")
 	}
-	if client, configured, err := FromEnv(lookup(map[string]string{"LLM_PROVIDER": "Anthropic", "ANTHROPIC_API_KEY": "k"})); err != nil || !configured || client.(*Anthropic).model != "claude-opus-5" {
+	if client, configured, err := FromEnv(lookup(map[string]string{"LLM_PROVIDER": "Anthropic", "ANTHROPIC_API_KEY": "k"})); err != nil || !configured || client.(*Anthropic).model != "claude-sonnet-5" {
 		t.Fatalf("anthropic default model: %v %v", configured, err)
 	}
 	if client, _, err := FromEnv(lookup(map[string]string{"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "k", "LLM_MODEL": "m"})); err != nil || client.(*OpenAI).model != "m" {
