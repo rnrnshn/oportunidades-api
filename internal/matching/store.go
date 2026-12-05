@@ -27,6 +27,9 @@ type Claim struct {
 	Attempts       int32
 	BatchDate      *time.Time
 	Batches        int32
+	// Set by ClaimUser only: a pending request (profile changed, first run) and the last search time.
+	DueAt         *time.Time
+	LastMatchedAt *time.Time
 }
 
 type Outcome string
@@ -45,11 +48,15 @@ type WriteInput struct {
 	BatchDate time.Time // Maputo date, stored as a date
 	DayStart  time.Time // start of that date, for the in-app count
 	NextDue   *time.Time
+	// InAppNotify creates the bell notice for new matches; off for searches the student runs on the page.
+	InAppNotify bool
 }
 
 type Store interface {
 	Enqueue(ctx context.Context) (int64, error)
 	Claim(ctx context.Context) (Claim, bool, error)
+	// ClaimUser leases one student for an on-site search. False means no profile or a search already running.
+	ClaimUser(ctx context.Context, userID uuid.UUID) (Claim, bool, error)
 	Candidates(ctx context.Context, claim Claim) ([]Candidate, error)
 	// Write runs the write-time check and, only if the claim still holds, stores the results.
 	Write(ctx context.Context, input WriteInput) (Outcome, error)
@@ -78,10 +85,36 @@ func (s *PostgresStore) Claim(ctx context.Context) (Claim, bool, error) {
 	if err != nil {
 		return Claim{}, false, err
 	}
+	claim, err := buildClaim(queries.ClaimStudentRow{
+		UserID: row.UserID, Location: row.Location, CountryCode: row.CountryCode, OpenToRemote: row.OpenToRemote,
+		DegreeLevel: row.DegreeLevel, Institution: row.Institution, Course: row.Course, GraduationYear: row.GraduationYear,
+		Areas: row.Areas, Skills: row.Skills, Languages: row.Languages, Experience: row.Experience, Summary: row.Summary,
+		ConsentAt: row.ConsentAt, MatchingEnabled: row.MatchingEnabled, ProfileVersion: row.ProfileVersion,
+		MatchRequestSeq: row.MatchRequestSeq, MatchAttempts: row.MatchAttempts, MatchBatchDate: row.MatchBatchDate,
+		MatchBatches: row.MatchBatches, DeletedAt: row.DeletedAt, SuspendedAt: row.SuspendedAt,
+	})
+	return claim, err == nil, err
+}
+
+func (s *PostgresStore) ClaimUser(ctx context.Context, userID uuid.UUID) (Claim, bool, error) {
+	row, err := s.queries.ClaimStudent(ctx, pgUUID(userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Claim{}, false, nil
+	}
+	if err != nil {
+		return Claim{}, false, err
+	}
+	claim, err := buildClaim(row)
+	claim.DueAt = timePtr(row.MatchDueAt)
+	claim.LastMatchedAt = timePtr(row.LastMatchedAt)
+	return claim, err == nil, err
+}
+
+func buildClaim(row queries.ClaimStudentRow) (Claim, error) {
 	experience := []profile.Experience{}
 	if len(row.Experience) > 0 {
 		if err := json.Unmarshal(row.Experience, &experience); err != nil {
-			return Claim{}, false, fmt.Errorf("matching: decode experience: %w", err)
+			return Claim{}, fmt.Errorf("matching: decode experience: %w", err)
 		}
 	}
 	var year *int
@@ -107,7 +140,7 @@ func (s *PostgresStore) Claim(ctx context.Context) (Claim, bool, error) {
 		d := row.MatchBatchDate.Time
 		claim.BatchDate = &d
 	}
-	return claim, true, nil
+	return claim, nil
 }
 
 func (s *PostgresStore) Candidates(ctx context.Context, claim Claim) ([]Candidate, error) {
@@ -184,9 +217,12 @@ func (s *PostgresStore) Write(ctx context.Context, input WriteInput) (Outcome, e
 			return "", err
 		}
 	}
-	marked, err := q.MarkInAppNotified(ctx, queries.MarkInAppNotifiedParams{UserID: user, MinScore: int32(input.MinScore)})
-	if err != nil {
-		return "", err
+	var marked int64
+	if input.InAppNotify {
+		marked, err = q.MarkInAppNotified(ctx, queries.MarkInAppNotifiedParams{UserID: user, MinScore: int32(input.MinScore)})
+		if err != nil {
+			return "", err
+		}
 	}
 	if marked > 0 {
 		today, err := q.CountInAppNotifiedSince(ctx, queries.CountInAppNotifiedSinceParams{UserID: user, InAppNotifiedAt: pgtype.Timestamptz{Time: input.DayStart, Valid: true}})

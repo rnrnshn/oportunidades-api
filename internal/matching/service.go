@@ -125,7 +125,7 @@ func (s *Service) process(ctx context.Context, claim Claim) error {
 
 	outcome, err := s.store.Write(ctx, WriteInput{
 		Claim: claim, Results: results, MinScore: s.cfg.MinScore,
-		BatchDate: batchDate, DayStart: dayStart, NextDue: nextDue,
+		BatchDate: batchDate, DayStart: dayStart, NextDue: nextDue, InAppNotify: true,
 	})
 	if err != nil {
 		return s.fail(ctx, claim, err)

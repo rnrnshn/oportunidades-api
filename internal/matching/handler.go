@@ -35,10 +35,12 @@ type Queries interface {
 type Handler struct {
 	queries  Queries
 	minScore int
+	search   *Service
 }
 
-func NewHandler(q Queries, minScore int) *Handler {
-	return &Handler{queries: q, minScore: minScore}
+// NewHandler serves the matches API; search runs on-site searches (POST /matches/refresh).
+func NewHandler(q Queries, minScore int, search *Service) *Handler {
+	return &Handler{queries: q, minScore: minScore, search: search}
 }
 
 type matchItem struct {
@@ -134,20 +136,33 @@ func (h *Handler) UpdateStatus(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": fiber.Map{"id": uuid.UUID(row.ID.Bytes).String(), "status": row.Status}})
 }
 
-// Refresh queues the student now. The route is rate-limited to once per 6 hours.
+// Refresh runs a search while the student waits: on the first visit, after a profile change,
+// or once SearchCooldown has passed.
 func (h *Handler) Refresh(c *fiber.Ctx) error {
 	user, err := currentUser(c)
 	if err != nil {
 		return err
 	}
-	queued, err := h.queries.RequestMatchRefresh(c.UserContext(), user)
-	if err != nil {
-		return err
-	}
-	if queued == 0 {
+	ctx, cancel := context.WithTimeout(c.UserContext(), 90*time.Second)
+	defer cancel()
+	result, err := h.search.SearchNow(ctx, uuid.UUID(user.Bytes))
+	var tooSoon *TooSoonError
+	switch {
+	case err == nil:
+		return c.JSON(fiber.Map{"data": result})
+	case errors.As(err, &tooSoon):
+		return apierror.New(fiber.StatusTooManyRequests, "SEARCH_TOO_SOON", "Já fizeste uma pesquisa recentemente. Podes pesquisar de novo mais tarde ou depois de actualizares o perfil.", map[string]any{"next_allowed_at": tooSoon.NextAt})
+	case errors.Is(err, ErrNotEligible):
 		return apierror.New(fiber.StatusForbidden, "CONSENT_REQUIRED", "Activa as recomendações no teu perfil primeiro.", nil)
+	case errors.Is(err, ErrSearchRunning):
+		return apierror.New(fiber.StatusConflict, "SEARCH_IN_PROGRESS", "Já está a decorrer uma pesquisa. Aguarda um momento.", nil)
+	case errors.Is(err, ErrProfileChanged):
+		return apierror.New(fiber.StatusConflict, "PROFILE_CHANGED", "O teu perfil mudou durante a pesquisa. Tenta novamente.", nil)
+	case errors.Is(err, ErrUnavailable):
+		return apierror.New(fiber.StatusServiceUnavailable, "SEARCH_UNAVAILABLE", "As recomendações não estão disponíveis de momento.", nil)
+	default:
+		return apierror.New(fiber.StatusBadGateway, "SEARCH_FAILED", "Não foi possível concluir a pesquisa. Tenta novamente dentro de alguns minutos.", nil)
 	}
-	return c.JSON(fiber.Map{"data": fiber.Map{"match_pending": true}})
 }
 
 func currentUser(c *fiber.Ctx) (pgtype.UUID, error) {

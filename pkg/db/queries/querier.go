@@ -34,6 +34,9 @@ type Querier interface {
 	ClaimDueStudent(ctx context.Context) (ClaimDueStudentRow, error)
 	// ClaimSendableDigest locks one digest that may be sent now, with what the send-time check needs.
 	ClaimSendableDigest(ctx context.Context) (ClaimSendableDigestRow, error)
+	// ClaimStudent leases one student for a search they asked for on the site. No rows means
+	// there is no profile or a search for this student is already running.
+	ClaimStudent(ctx context.Context, userID pgtype.UUID) (ClaimStudentRow, error)
 	// ClaimWorkerRun takes the lease when it has expired. The new attempts value is the fencing token for renew and finish.
 	ClaimWorkerRun(ctx context.Context, arg ClaimWorkerRunParams) (int32, error)
 	// CompleteStudentMatch records a finished batch. match_due_at changes only if no newer request arrived (compare-and-set).

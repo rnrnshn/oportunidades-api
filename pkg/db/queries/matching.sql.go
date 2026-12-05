@@ -88,6 +88,80 @@ func (q *Queries) ClaimDueStudent(ctx context.Context) (ClaimDueStudentRow, erro
 	return i, err
 }
 
+const claimStudent = `-- name: ClaimStudent :one
+UPDATE student_profiles sp
+SET match_lease_until = NOW() + INTERVAL '3 minutes'
+FROM users u
+WHERE sp.user_id = $1
+  AND u.id = sp.user_id
+  AND (sp.match_lease_until IS NULL OR sp.match_lease_until < NOW())
+RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
+  sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
+  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.match_batch_date, sp.match_batches, sp.match_due_at, sp.last_matched_at, u.deleted_at, u.suspended_at
+`
+
+type ClaimStudentRow struct {
+	UserID          pgtype.UUID        `json:"user_id"`
+	Location        pgtype.Text        `json:"location"`
+	CountryCode     pgtype.Text        `json:"country_code"`
+	OpenToRemote    bool               `json:"open_to_remote"`
+	DegreeLevel     pgtype.Text        `json:"degree_level"`
+	Institution     pgtype.Text        `json:"institution"`
+	Course          pgtype.Text        `json:"course"`
+	GraduationYear  pgtype.Int4        `json:"graduation_year"`
+	Areas           []string           `json:"areas"`
+	Skills          []string           `json:"skills"`
+	Languages       []string           `json:"languages"`
+	Experience      []byte             `json:"experience"`
+	Summary         pgtype.Text        `json:"summary"`
+	ConsentAt       pgtype.Timestamptz `json:"consent_at"`
+	MatchingEnabled bool               `json:"matching_enabled"`
+	ProfileVersion  int32              `json:"profile_version"`
+	MatchRequestSeq int64              `json:"match_request_seq"`
+	MatchAttempts   int32              `json:"match_attempts"`
+	MatchBatchDate  pgtype.Date        `json:"match_batch_date"`
+	MatchBatches    int32              `json:"match_batches"`
+	MatchDueAt      pgtype.Timestamptz `json:"match_due_at"`
+	LastMatchedAt   pgtype.Timestamptz `json:"last_matched_at"`
+	DeletedAt       pgtype.Timestamptz `json:"deleted_at"`
+	SuspendedAt     pgtype.Timestamptz `json:"suspended_at"`
+}
+
+// ClaimStudent leases one student for a search they asked for on the site. No rows means
+// there is no profile or a search for this student is already running.
+func (q *Queries) ClaimStudent(ctx context.Context, userID pgtype.UUID) (ClaimStudentRow, error) {
+	row := q.db.QueryRow(ctx, claimStudent, userID)
+	var i ClaimStudentRow
+	err := row.Scan(
+		&i.UserID,
+		&i.Location,
+		&i.CountryCode,
+		&i.OpenToRemote,
+		&i.DegreeLevel,
+		&i.Institution,
+		&i.Course,
+		&i.GraduationYear,
+		&i.Areas,
+		&i.Skills,
+		&i.Languages,
+		&i.Experience,
+		&i.Summary,
+		&i.ConsentAt,
+		&i.MatchingEnabled,
+		&i.ProfileVersion,
+		&i.MatchRequestSeq,
+		&i.MatchAttempts,
+		&i.MatchBatchDate,
+		&i.MatchBatches,
+		&i.MatchDueAt,
+		&i.LastMatchedAt,
+		&i.DeletedAt,
+		&i.SuspendedAt,
+	)
+	return i, err
+}
+
 const completeStudentMatch = `-- name: CompleteStudentMatch :exec
 UPDATE student_profiles
 SET match_lease_until = NULL,

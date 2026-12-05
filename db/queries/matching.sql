@@ -193,3 +193,17 @@ SET match_due_at = NOW(),
 WHERE user_id = $1
   AND consent_at IS NOT NULL
   AND matching_enabled;
+
+-- ClaimStudent leases one student for a search they asked for on the site. No rows means
+-- there is no profile or a search for this student is already running.
+-- name: ClaimStudent :one
+UPDATE student_profiles sp
+SET match_lease_until = NOW() + INTERVAL '3 minutes'
+FROM users u
+WHERE sp.user_id = sqlc.arg(user_id)
+  AND u.id = sp.user_id
+  AND (sp.match_lease_until IS NULL OR sp.match_lease_until < NOW())
+RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
+  sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
+  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.match_batch_date, sp.match_batches, sp.match_due_at, sp.last_matched_at, u.deleted_at, u.suspended_at;

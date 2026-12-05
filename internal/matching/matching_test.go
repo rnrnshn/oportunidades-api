@@ -135,6 +135,9 @@ func (s *fakeStore) Claim(context.Context) (Claim, bool, error) {
 	s.claims = s.claims[1:]
 	return c, true, nil
 }
+func (s *fakeStore) ClaimUser(context.Context, uuid.UUID) (Claim, bool, error) {
+	return s.Claim(context.Background())
+}
 func (s *fakeStore) Candidates(context.Context, Claim) ([]Candidate, error) { return s.candidates, nil }
 func (s *fakeStore) Write(_ context.Context, in WriteInput) (Outcome, error) {
 	s.writes = append(s.writes, in)
@@ -219,5 +222,46 @@ func TestMatchLoopIneligibleFailuresAndSkips(t *testing.T) {
 	_ = newTestService(dry, fakeRanker{}, true).MatchLoop(worker.WithDryRun(context.Background()))
 	if len(dry.writes) != 0 || len(dry.releases) != 1 || dry.releases[0] {
 		t.Fatalf("dry run: writes %d releases %v", len(dry.writes), dry.releases)
+	}
+}
+
+func TestSearchNowRules(t *testing.T) {
+	recent := now.Add(-time.Hour)
+	old := now.Add(-7 * time.Hour)
+	cases := map[string]struct {
+		claim      Claim
+		configured bool
+		want       error
+	}{
+		"first search":     {Claim{UserID: uuid.New(), Eligible: true}, true, nil},
+		"profile changed":  {Claim{UserID: uuid.New(), Eligible: true, LastMatchedAt: &recent, DueAt: &recent}, true, nil},
+		"cooldown passed":  {Claim{UserID: uuid.New(), Eligible: true, LastMatchedAt: &old}, true, nil},
+		"no consent":       {Claim{UserID: uuid.New(), Eligible: false}, true, ErrNotEligible},
+		"provider not set": {Claim{UserID: uuid.New(), Eligible: true}, false, ErrUnavailable},
+	}
+	for name, tc := range cases {
+		store := &fakeStore{claims: []Claim{tc.claim}, candidates: pendingCandidates(150)}
+		result, err := newTestService(store, fakeRanker{}, tc.configured).SearchNow(context.Background(), tc.claim.UserID)
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
+			continue
+		}
+		if tc.want == nil {
+			if result.Ranked != 2*batchSize || result.Pending != 150-2*batchSize || len(store.writes) != 1 || store.writes[0].InAppNotify {
+				t.Errorf("%s: result %+v writes %d", name, result, len(store.writes))
+			}
+		}
+	}
+
+	store := &fakeStore{claims: []Claim{{UserID: uuid.New(), Eligible: true, LastMatchedAt: &recent}}, candidates: pendingCandidates(3)}
+	_, err := newTestService(store, fakeRanker{}, true).SearchNow(context.Background(), uuid.New())
+	var tooSoon *TooSoonError
+	if !errors.As(err, &tooSoon) || !tooSoon.NextAt.Equal(recent.Add(SearchCooldown)) || len(store.releases) != 1 || store.releases[0] {
+		t.Fatalf("cooldown: err %v releases %v", err, store.releases)
+	}
+
+	busy := &fakeStore{}
+	if _, err := newTestService(busy, fakeRanker{}, true).SearchNow(context.Background(), uuid.New()); !errors.Is(err, ErrSearchRunning) {
+		t.Fatalf("no claim: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // the distroless image has no zoneinfo; Africa/Maputo must be embedded.
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -188,14 +189,21 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	uploadsService := appuploads.NewService(storageClient)
 	uploadsHandler := appuploads.NewHandler(uploadsService)
 	// LLM_PROVIDER picks the model provider (anthropic or openai); without one, CV parsing reports unavailable.
-	llmClient, _, err := llm.FromEnv(os.Getenv)
+	llmClient, llmConfigured, err := llm.FromEnv(os.Getenv)
 	if err != nil {
 		log.Fatal().Err(err).Msg("invalid LLM configuration")
+	}
+	maputo, err := time.LoadLocation("Africa/Maputo")
+	if err != nil {
+		log.Fatal().Err(err).Msg("time zone Africa/Maputo not available")
 	}
 	discoveryHandler := appdiscovery.NewHandler(appdiscovery.NewService(queries.New(pool), appdiscovery.Config{LLM: llmClient, Drafts: cmsService, Log: log}))
 	notificationsHandler := appnotifications.NewHandler(queries.New(pool))
 	unsubscribeHandler := appdigest.NewUnsubscribeHandler(appdigest.NewPostgresUnsubscriber(pool), getEnv("JWT_SECRET", "change-me"), getEnv("APP_PUBLIC_URL", "http://localhost:3000"))
-	matchesHandler := appmatching.NewHandler(queries.New(pool), getEnvAsInt("MATCH_MIN_SCORE", 60))
+	matchingService := appmatching.NewService(appmatching.NewPostgresStore(pool), appmatching.NewLLMRanker(llmClient), appmatching.Config{
+		LLMConfigured: llmConfigured, MinScore: getEnvAsInt("MATCH_MIN_SCORE", 60), Location: maputo, Log: log,
+	})
+	matchesHandler := appmatching.NewHandler(queries.New(pool), getEnvAsInt("MATCH_MIN_SCORE", 60), matchingService)
 	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llmClient)))
 	perUser := func(c *fiber.Ctx) string {
 		if user, ok := appauth.CurrentUser(c); ok {
@@ -241,7 +249,8 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Post("/notifications/read-all", notificationsHandler.MarkAllRead)
 	accountGroup.Post("/notifications/:id/read", notificationsHandler.MarkRead)
 	accountGroup.Patch("/matches/:id", matchesHandler.UpdateStatus)
-	accountGroup.Post("/matches/refresh", appmiddleware.RateLimitBy(1, 6*time.Hour, perUser), appmiddleware.WriteErrors, matchesHandler.Refresh)
+	// The search cooldown lives in the matching service, so a profile change can bypass it.
+	accountGroup.Post("/matches/refresh", matchesHandler.Refresh)
 
 	// One-click unsubscribe from the daily digest; the signed token identifies the user.
 	emailGroup := v1.Group("/email", appmiddleware.RateLimit(30, time.Minute))
