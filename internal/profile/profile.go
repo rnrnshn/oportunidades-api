@@ -10,7 +10,7 @@ import (
 
 // CurrentConsentVersion names the consent text shown on /perfil. Change it when
 // the text changes; students must then consent again.
-const CurrentConsentVersion = "2026-12-05"
+const CurrentConsentVersion = "2026-12-05.2"
 
 // Field limits shared by the API validation and the CV draft normalization.
 const (
