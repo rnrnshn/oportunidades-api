@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
+	"github.com/rnrnshn/oportunidades-api/pkg/taxonomy"
 )
 
 const (
@@ -64,7 +67,7 @@ Responde só com o objeto JSON pedido. Usa "" ou null quando a informação não
 country_code é o código ISO 3166-1 alfa-2 do país de residência (por exemplo MZ).
 Escreve em português, mantendo nomes próprios de instituições e competências como estão.`
 
-var cvSchema = json.RawMessage(`{
+var cvSchema = json.RawMessage(strings.Replace(`{
   "type": "object",
   "additionalProperties": false,
   "required": ["location", "country_code", "degree_level", "institution", "course", "graduation_year", "areas", "skills", "languages", "experience", "summary"],
@@ -75,7 +78,7 @@ var cvSchema = json.RawMessage(`{
     "institution": {"type": "string"},
     "course": {"type": "string"},
     "graduation_year": {"type": ["integer", "null"]},
-    "areas": {"type": "array", "items": {"type": "string"}},
+    "areas": {"type": "array", "items": {"type": "string", "enum": AREAS}},
     "skills": {"type": "array", "items": {"type": "string"}},
     "languages": {"type": "array", "items": {"type": "string"}},
     "experience": {
@@ -95,7 +98,7 @@ var cvSchema = json.RawMessage(`{
     },
     "summary": {"type": "string"}
   }
-}`)
+}`, "AREAS", taxonomy.AreasJSON(), 1))
 
 func (p *LLMParser) Parse(ctx context.Context, pdf []byte) (Fields, error) {
 	raw, err := p.client.Generate(ctx, llm.Request{
@@ -119,5 +122,13 @@ func (p *LLMParser) Parse(ctx context.Context, pdf []byte) (Fields, error) {
 	}
 	// open_to_remote is a student preference, never read from a CV.
 	draft.OpenToRemote = false
+	// Keep only the fixed areas the /perfil selector offers, whatever the model returned.
+	areas := draft.Areas[:0]
+	for _, area := range draft.Areas {
+		if slices.Contains(taxonomy.Areas, area) {
+			areas = append(areas, area)
+		}
+	}
+	draft.Areas = areas
 	return draft, nil
 }

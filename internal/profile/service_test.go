@@ -286,7 +286,7 @@ func TestParseCVChecksFileBeforeCallingLLM(t *testing.T) {
 func TestParseCVReturnsNormalizedDraftAndSendsNoUserData(t *testing.T) {
 	fake := &llmtest.Fake{Responses: []json.RawMessage{json.RawMessage(`{
 		"location": " Beira ", "country_code": "mz", "degree_level": "Licenciatura", "institution": "UEM",
-		"course": "Economia", "graduation_year": 1800, "areas": ["Finanças", "finanças"], "skills": ["Excel"],
+		"course": "Economia", "graduation_year": 1800, "areas": ["Economia, Gestão e Finanças", "Finanças"], "skills": ["Excel"],
 		"languages": ["Português", "Inglês"], "experience": [{"title": "Estagiário", "organization": "BCI", "start": "2024", "end": "2025", "description": ""}],
 		"summary": "Recém-licenciado."
 	}`)}}

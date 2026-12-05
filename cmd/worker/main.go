@@ -62,9 +62,14 @@ func main() {
 		log.Info().Msg("dry run: run state kept in memory; steps must not write or send")
 	}
 
-	// The LLM provider client is added with M11; until then discover skips and cleanup still runs.
-	discoveryService := discovery.NewService(queries.New(pool), discovery.Config{LLM: llm.Unconfigured{}, Log: log})
-	matchingService := matching.NewService(matching.NewPostgresStore(pool), matching.NewLLMRanker(llm.Unconfigured{}), matching.Config{MinScore: cfg.MatchMinScore, Location: cfg.Location, Log: log})
+	// LLM_PROVIDER picks the model provider; without one, discover and match skip and cleanup still runs.
+	llmClient, llmConfigured, err := llm.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid LLM configuration")
+	}
+	log.Info().Bool("llm_configured", llmConfigured).Str("llm_provider", getEnv("LLM_PROVIDER", "none")).Msg("llm provider")
+	discoveryService := discovery.NewService(queries.New(pool), discovery.Config{LLM: llmClient, LLMConfigured: llmConfigured, Log: log})
+	matchingService := matching.NewService(matching.NewPostgresStore(pool), matching.NewLLMRanker(llmClient), matching.Config{LLMConfigured: llmConfigured, MinScore: cfg.MatchMinScore, Location: cfg.Location, Log: log})
 	// Without a Resend key nothing is sent; digests stay pending until the key is set.
 	var sender digest.Sender
 	if key := getEnv("RESEND_API_KEY", ""); key != "" {

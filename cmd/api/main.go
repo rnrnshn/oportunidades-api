@@ -187,12 +187,16 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	storageClient := appstorage.NewSupabaseClient(getEnv("SUPABASE_URL", ""), getEnv("SUPABASE_STORAGE_BUCKET", ""), getEnv("SUPABASE_SERVICE_ROLE_KEY", ""))
 	uploadsService := appuploads.NewService(storageClient)
 	uploadsHandler := appuploads.NewHandler(uploadsService)
-	// The real LLM client is wired when the matching stories are done; until then CV parsing reports unavailable.
-	discoveryHandler := appdiscovery.NewHandler(appdiscovery.NewService(queries.New(pool), appdiscovery.Config{LLM: llm.Unconfigured{}, Drafts: cmsService, Log: log}))
+	// LLM_PROVIDER picks the model provider (anthropic or openai); without one, CV parsing reports unavailable.
+	llmClient, _, err := llm.FromEnv(os.Getenv)
+	if err != nil {
+		log.Fatal().Err(err).Msg("invalid LLM configuration")
+	}
+	discoveryHandler := appdiscovery.NewHandler(appdiscovery.NewService(queries.New(pool), appdiscovery.Config{LLM: llmClient, Drafts: cmsService, Log: log}))
 	notificationsHandler := appnotifications.NewHandler(queries.New(pool))
 	unsubscribeHandler := appdigest.NewUnsubscribeHandler(appdigest.NewPostgresUnsubscriber(pool), getEnv("JWT_SECRET", "change-me"), getEnv("APP_PUBLIC_URL", "http://localhost:3000"))
 	matchesHandler := appmatching.NewHandler(queries.New(pool), getEnvAsInt("MATCH_MIN_SCORE", 60))
-	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llm.Unconfigured{})))
+	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llmClient)))
 	perUser := func(c *fiber.Ctx) string {
 		if user, ok := appauth.CurrentUser(c); ok {
 			return user.ID

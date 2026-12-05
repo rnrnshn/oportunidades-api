@@ -1,5 +1,5 @@
 // Package llm defines the structured-output contract the matching features use.
-// Tests use llmtest.Fake; the real provider client is added when the stories are done.
+// Providers (Anthropic, OpenAI) implement Client and are chosen with FromEnv; tests use llmtest.Fake.
 package llm
 
 import (
@@ -8,8 +8,14 @@ import (
 	"errors"
 )
 
-// ErrNotConfigured means no provider client is set up; callers report the feature as unavailable.
-var ErrNotConfigured = errors.New("llm: provider not configured")
+var (
+	// ErrNotConfigured means no provider client is set up; callers report the feature as unavailable.
+	ErrNotConfigured = errors.New("llm: provider not configured")
+	// ErrRefused means the provider declined the request (safety classifier or policy).
+	ErrRefused = errors.New("llm: request refused by the provider")
+	// ErrTruncated means the answer hit the output limit and is not complete JSON.
+	ErrTruncated = errors.New("llm: response truncated")
+)
 
 // Attachment is a file sent with the request, for example a CV as application/pdf.
 type Attachment struct {
