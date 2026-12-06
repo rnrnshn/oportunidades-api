@@ -8,9 +8,9 @@ import (
 	"unicode/utf8"
 )
 
-// CurrentConsentVersion names the consent text shown on /perfil. Change it when
+// CurrentConsentVersion names the consent text shown on /vagas-para-ti. Change it when
 // the text changes; students must then consent again.
-const CurrentConsentVersion = "2026-12-05.3"
+const CurrentConsentVersion = "2026-12-06.1"
 
 // CurrentPartnerConsentVersion names the optional partner consent text (partners may see, search
 // and contact the profile). Change it when that text changes.
