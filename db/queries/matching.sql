@@ -166,6 +166,7 @@ LEFT JOIN users pu ON pu.id = o.published_by
 LEFT JOIN external_vacancies v ON v.id = m.external_vacancy_id AND v.status = 'active'
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.score >= sqlc.arg(min_score)::int
+  AND m.score <= sqlc.arg(max_score)::int
   AND m.status = ANY(sqlc.arg(statuses)::text[])
   AND (o.id IS NOT NULL OR v.id IS NOT NULL)
   AND COALESCE(o.deadline, v.deadline, 'infinity'::timestamptz) > NOW()
@@ -179,6 +180,7 @@ LEFT JOIN opportunities o ON o.id = m.opportunity_id AND o.deleted_at IS NULL AN
 LEFT JOIN external_vacancies v ON v.id = m.external_vacancy_id AND v.status = 'active'
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.score >= sqlc.arg(min_score)::int
+  AND m.score <= sqlc.arg(max_score)::int
   AND m.status = ANY(sqlc.arg(statuses)::text[])
   AND (o.id IS NOT NULL OR v.id IS NOT NULL)
   AND COALESCE(o.deadline, v.deadline, 'infinity'::timestamptz) > NOW();
@@ -282,12 +284,13 @@ ON CONFLICT (user_id, company_key) DO UPDATE SET
   status = CASE WHEN company_matches.status = 'dismissed' THEN 'new' ELSE company_matches.status END,
   dismissed_at = NULL;
 
--- ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+-- ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days) within a score band.
 -- name: ListUserCompanyMatches :many
 SELECT cm.id, cm.company_key, cm.display_name, cm.score, cm.reason, cm.status, cm.computed_at
 FROM company_matches cm
 WHERE cm.user_id = sqlc.arg(user_id)
   AND cm.score >= sqlc.arg(min_score)::int
+  AND cm.score <= sqlc.arg(max_score)::int
   AND cm.status = ANY(sqlc.arg(statuses)::text[])
   AND EXISTS (
     SELECT 1 FROM external_vacancies v

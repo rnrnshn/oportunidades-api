@@ -40,6 +40,9 @@ type Queries interface {
 const (
 	companyListLimit      = 20
 	companyVacanciesShown = 5
+	// closeBand: matches this many points below the minimum score are returned as "close" (a partial fit).
+	closeBand  = 20
+	closeLimit = 10
 )
 
 type companyVacancy struct {
@@ -112,16 +115,41 @@ func (h *Handler) List(c *fiber.Ctx) error {
 	perPage, _ := strconv.Atoi(c.Query("per_page", "20"))
 	statuses := statusFilters[status]
 
-	rows, err := h.queries.ListUserMatches(c.UserContext(), queries.ListUserMatchesParams{
-		UserID: user, MinScore: int32(h.minScore), Statuses: statuses, RowOffset: int32((page - 1) * perPage), RowLimit: int32(perPage),
+	ctx := c.UserContext()
+	rows, err := h.queries.ListUserMatches(ctx, queries.ListUserMatchesParams{
+		UserID: user, MinScore: int32(h.minScore), MaxScore: 100, Statuses: statuses, RowOffset: int32((page - 1) * perPage), RowLimit: int32(perPage),
 	})
 	if err != nil {
 		return err
 	}
-	total, err := h.queries.CountUserMatches(c.UserContext(), queries.CountUserMatchesParams{UserID: user, MinScore: int32(h.minScore), Statuses: statuses})
+	total, err := h.queries.CountUserMatches(ctx, queries.CountUserMatchesParams{UserID: user, MinScore: int32(h.minScore), MaxScore: 100, Statuses: statuses})
 	if err != nil {
 		return err
 	}
+	totalPages := (total + int64(perPage) - 1) / int64(perPage)
+	companies, err := h.companyMatches(ctx, user, statuses, h.minScore, 100)
+	if err != nil {
+		return err
+	}
+	// Close matches: a partial fit (closeBand points below the minimum), shown apart and labelled as such.
+	closeMin, closeMax := max(h.minScore-closeBand, 0), h.minScore-1
+	closeRows, err := h.queries.ListUserMatches(ctx, queries.ListUserMatchesParams{
+		UserID: user, MinScore: int32(closeMin), MaxScore: int32(closeMax), Statuses: statuses, RowLimit: closeLimit,
+	})
+	if err != nil {
+		return err
+	}
+	closeCompanies, err := h.companyMatches(ctx, user, statuses, closeMin, closeMax)
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{
+		"data": toMatchResponses(rows), "meta": fiber.Map{"page": page, "per_page": perPage, "total": total, "total_pages": totalPages}, "companies": companies,
+		"close": fiber.Map{"data": toMatchResponses(closeRows), "companies": closeCompanies},
+	})
+}
+
+func toMatchResponses(rows []queries.ListUserMatchesRow) []matchResponse {
 	data := make([]matchResponse, len(rows))
 	for i, row := range rows {
 		item := matchItem{Title: row.Title, Organization: row.Organization, Location: row.Location, IsRemote: row.IsRemote, Deadline: timePtr(row.Deadline), Partner: row.Partner}
@@ -132,17 +160,12 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		}
 		data[i] = matchResponse{ID: uuid.UUID(row.ID.Bytes).String(), Score: row.Score, Reason: row.Reason, Status: row.Status, ComputedAt: row.ComputedAt.Time, Item: item}
 	}
-	totalPages := (total + int64(perPage) - 1) / int64(perPage)
-	companies, err := h.companyMatches(c.UserContext(), user, statuses)
-	if err != nil {
-		return err
-	}
-	return c.JSON(fiber.Map{"data": data, "meta": fiber.Map{"page": page, "per_page": perPage, "total": total, "total_pages": totalPages}, "companies": companies})
+	return data
 }
 
 // companyMatches lists company matches in the same status filter, each with its open vacancies.
-func (h *Handler) companyMatches(ctx context.Context, user pgtype.UUID, statuses []string) ([]companyMatchResponse, error) {
-	rows, err := h.queries.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: user, MinScore: int32(h.minScore), Statuses: statuses, RowLimit: companyListLimit})
+func (h *Handler) companyMatches(ctx context.Context, user pgtype.UUID, statuses []string, minScore, maxScore int) ([]companyMatchResponse, error) {
+	rows, err := h.queries.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: user, MinScore: int32(minScore), MaxScore: int32(maxScore), Statuses: statuses, RowLimit: companyListLimit})
 	if err != nil {
 		return nil, err
 	}

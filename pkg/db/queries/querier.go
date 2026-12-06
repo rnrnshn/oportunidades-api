@@ -168,7 +168,7 @@ type Querier interface {
 	ListUniversities(ctx context.Context, arg ListUniversitiesParams) ([]University, error)
 	ListUniversityFeesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityFee, error)
 	ListUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityScholarship, error)
-	// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+	// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days) within a score band.
 	ListUserCompanyMatches(ctx context.Context, arg ListUserCompanyMatchesParams) ([]ListUserCompanyMatchesRow, error)
 	// ListUserMatches returns visible matches (score at or above the threshold) whose item is still open.
 	ListUserMatches(ctx context.Context, arg ListUserMatchesParams) ([]ListUserMatchesRow, error)

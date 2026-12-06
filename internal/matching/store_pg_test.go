@@ -96,11 +96,16 @@ func TestPostgresStore(t *testing.T) {
 	if outcome != OutcomeWritten || scoreOf(oppID) != 80 || scoreOf(extID) != 40 || due() {
 		t.Fatalf("normal: outcome %s scores %d/%d due %v", outcome, scoreOf(oppID), scoreOf(extID), due())
 	}
-	visible, _ := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(userID), MinScore: 60, Statuses: []string{"new", "seen"}, RowLimit: 10})
+	visible, _ := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(userID), MinScore: 60, MaxScore: 100, Statuses: []string{"new", "seen"}, RowLimit: 10})
 	var body string
 	_ = pool.QueryRow(ctx, `SELECT body FROM notifications WHERE user_id = $1 AND dedupe_key = 'matches:2026-12-04'`, userID).Scan(&body)
 	if len(visible) != 1 || visible[0].Title != "Contabilista" || body == "" {
 		t.Fatalf("visible %d, notification %q", len(visible), body)
+	}
+	// The external job scored 40: a close match (40–59), listed apart from the visible ones.
+	closeRows, _ := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(userID), MinScore: 40, MaxScore: 59, Statuses: []string{"new", "seen"}, RowLimit: 10})
+	if len(closeRows) != 1 || uuid.UUID(closeRows[0].ExternalVacancyID.Bytes) != extID {
+		t.Fatalf("close matches = %d, want the 40-point external job", len(closeRows))
 	}
 
 	// A refresh during the call is not erased.
@@ -319,7 +324,7 @@ func TestCompanyMatchesPostgres(t *testing.T) {
 	if n, err := store.WriteCompanies(ctx, claim, []CompanyResult{{Candidate: candidates[0], Score: 75, Reason: "Tem publicado vagas na sua área."}}); err != nil || n != 1 {
 		t.Fatalf("write: n=%d err=%v", n, err)
 	}
-	listed, err := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, Statuses: []string{"new", "seen"}, RowLimit: 20})
+	listed, err := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, MaxScore: 100, Statuses: []string{"new", "seen"}, RowLimit: 20})
 	if err != nil || len(listed) != 1 || listed[0].DisplayName == "" {
 		t.Fatalf("listed = %+v err %v", listed, err)
 	}
@@ -348,7 +353,7 @@ func TestCompanyMatchesPostgres(t *testing.T) {
 	}
 
 	mustExec(t, pool, `UPDATE external_vacancies SET last_seen_at = NOW() - INTERVAL '100 days' WHERE company_key = 'bci'`)
-	if gone, _ := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, Statuses: []string{"new", "seen"}, RowLimit: 20}); len(gone) != 0 {
+	if gone, _ := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, MaxScore: 100, Statuses: []string{"new", "seen"}, RowLimit: 20}); len(gone) != 0 {
 		t.Fatalf("a company with no vacancy seen in 90 days must be hidden: %+v", gone)
 	}
 }
@@ -402,7 +407,7 @@ func TestPartnerVacanciesPostgres(t *testing.T) {
 	for _, id := range []uuid.UUID{partnerJob, adminJob} {
 		mustExec(t, pool, `INSERT INTO matches (user_id, opportunity_id, score, reason, item_hash, profile_version) VALUES ('`+student.String()+`', '`+id.String()+`', 70, 'r', 'h', 1)`)
 	}
-	rows, err := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(student), MinScore: 60, Statuses: []string{"new"}, RowLimit: 10})
+	rows, err := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(student), MinScore: 60, MaxScore: 100, Statuses: []string{"new"}, RowLimit: 10})
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("rows %d err %v", len(rows), err)
 	}

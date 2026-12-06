@@ -222,7 +222,8 @@ LEFT JOIN opportunities o ON o.id = m.opportunity_id AND o.deleted_at IS NULL AN
 LEFT JOIN external_vacancies v ON v.id = m.external_vacancy_id AND v.status = 'active'
 WHERE m.user_id = $1
   AND m.score >= $2::int
-  AND m.status = ANY($3::text[])
+  AND m.score <= $3::int
+  AND m.status = ANY($4::text[])
   AND (o.id IS NOT NULL OR v.id IS NOT NULL)
   AND COALESCE(o.deadline, v.deadline, 'infinity'::timestamptz) > NOW()
 `
@@ -230,11 +231,17 @@ WHERE m.user_id = $1
 type CountUserMatchesParams struct {
 	UserID   pgtype.UUID `json:"user_id"`
 	MinScore int32       `json:"min_score"`
+	MaxScore int32       `json:"max_score"`
 	Statuses []string    `json:"statuses"`
 }
 
 func (q *Queries) CountUserMatches(ctx context.Context, arg CountUserMatchesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countUserMatches, arg.UserID, arg.MinScore, arg.Statuses)
+	row := q.db.QueryRow(ctx, countUserMatches,
+		arg.UserID,
+		arg.MinScore,
+		arg.MaxScore,
+		arg.Statuses,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -584,18 +591,20 @@ SELECT cm.id, cm.company_key, cm.display_name, cm.score, cm.reason, cm.status, c
 FROM company_matches cm
 WHERE cm.user_id = $1
   AND cm.score >= $2::int
-  AND cm.status = ANY($3::text[])
+  AND cm.score <= $3::int
+  AND cm.status = ANY($4::text[])
   AND EXISTS (
     SELECT 1 FROM external_vacancies v
     WHERE v.company_key = cm.company_key AND v.last_seen_at > NOW() - INTERVAL '90 days'
   )
 ORDER BY cm.score DESC, cm.computed_at DESC
-LIMIT $4::int
+LIMIT $5::int
 `
 
 type ListUserCompanyMatchesParams struct {
 	UserID   pgtype.UUID `json:"user_id"`
 	MinScore int32       `json:"min_score"`
+	MaxScore int32       `json:"max_score"`
 	Statuses []string    `json:"statuses"`
 	RowLimit int32       `json:"row_limit"`
 }
@@ -610,11 +619,12 @@ type ListUserCompanyMatchesRow struct {
 	ComputedAt  pgtype.Timestamptz `json:"computed_at"`
 }
 
-// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days) within a score band.
 func (q *Queries) ListUserCompanyMatches(ctx context.Context, arg ListUserCompanyMatchesParams) ([]ListUserCompanyMatchesRow, error) {
 	rows, err := q.db.Query(ctx, listUserCompanyMatches,
 		arg.UserID,
 		arg.MinScore,
+		arg.MaxScore,
 		arg.Statuses,
 		arg.RowLimit,
 	)
@@ -660,16 +670,18 @@ LEFT JOIN users pu ON pu.id = o.published_by
 LEFT JOIN external_vacancies v ON v.id = m.external_vacancy_id AND v.status = 'active'
 WHERE m.user_id = $1
   AND m.score >= $2::int
-  AND m.status = ANY($3::text[])
+  AND m.score <= $3::int
+  AND m.status = ANY($4::text[])
   AND (o.id IS NOT NULL OR v.id IS NOT NULL)
   AND COALESCE(o.deadline, v.deadline, 'infinity'::timestamptz) > NOW()
 ORDER BY m.score DESC, m.computed_at DESC
-LIMIT $5 OFFSET $4
+LIMIT $6 OFFSET $5
 `
 
 type ListUserMatchesParams struct {
 	UserID    pgtype.UUID `json:"user_id"`
 	MinScore  int32       `json:"min_score"`
+	MaxScore  int32       `json:"max_score"`
 	Statuses  []string    `json:"statuses"`
 	RowOffset int32       `json:"row_offset"`
 	RowLimit  int32       `json:"row_limit"`
@@ -700,6 +712,7 @@ func (q *Queries) ListUserMatches(ctx context.Context, arg ListUserMatchesParams
 	rows, err := q.db.Query(ctx, listUserMatches,
 		arg.UserID,
 		arg.MinScore,
+		arg.MaxScore,
 		arg.Statuses,
 		arg.RowOffset,
 		arg.RowLimit,
