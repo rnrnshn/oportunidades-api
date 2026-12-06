@@ -63,7 +63,7 @@ func (q *Queries) GetCountryNameByCode(ctx context.Context, code string) (string
 }
 
 const getExternalVacancy = `-- name: GetExternalVacancy :one
-SELECT id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at
+SELECT id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at, company_key
 FROM external_vacancies
 WHERE id = $1
 `
@@ -90,6 +90,7 @@ func (q *Queries) GetExternalVacancy(ctx context.Context, id pgtype.UUID) (Exter
 		&i.LastSeenAt,
 		&i.ExpiresAt,
 		&i.UpdatedAt,
+		&i.CompanyKey,
 	)
 	return i, err
 }
@@ -125,7 +126,7 @@ UPDATE external_vacancies
 SET status = 'hidden'
 WHERE id = $1
   AND status IN ('active', 'expired')
-RETURNING id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at
+RETURNING id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at, company_key
 `
 
 func (q *Queries) HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error) {
@@ -150,12 +151,13 @@ func (q *Queries) HideExternalVacancy(ctx context.Context, id pgtype.UUID) (Exte
 		&i.LastSeenAt,
 		&i.ExpiresAt,
 		&i.UpdatedAt,
+		&i.CompanyKey,
 	)
 	return i, err
 }
 
 const listExternalVacancies = `-- name: ListExternalVacancies :many
-SELECT id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at
+SELECT id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at, company_key
 FROM external_vacancies
 WHERE ($3::text IS NULL OR status = $3)
   AND ($4::text IS NULL OR title ILIKE '%' || $4 || '%' OR company ILIKE '%' || $4 || '%')
@@ -203,6 +205,7 @@ func (q *Queries) ListExternalVacancies(ctx context.Context, arg ListExternalVac
 			&i.LastSeenAt,
 			&i.ExpiresAt,
 			&i.UpdatedAt,
+			&i.CompanyKey,
 		); err != nil {
 			return nil, err
 		}
@@ -294,7 +297,7 @@ UPDATE external_vacancies
 SET status = 'promoted',
     promoted_opportunity_id = $2
 WHERE id = $1
-RETURNING id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at
+RETURNING id, source_key, url, title, company, location, country_code, is_remote, area, description, deadline, content_hash, status, promoted_opportunity_id, first_seen_at, last_seen_at, expires_at, updated_at, company_key
 `
 
 type MarkExternalVacancyPromotedParams struct {
@@ -324,6 +327,7 @@ func (q *Queries) MarkExternalVacancyPromoted(ctx context.Context, arg MarkExter
 		&i.LastSeenAt,
 		&i.ExpiresAt,
 		&i.UpdatedAt,
+		&i.CompanyKey,
 	)
 	return i, err
 }

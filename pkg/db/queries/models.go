@@ -51,6 +51,22 @@ type AuthActionToken struct {
 	DeletedAt  pgtype.Timestamptz `json:"deleted_at"`
 }
 
+type CompanyMatch struct {
+	ID             pgtype.UUID        `json:"id"`
+	UserID         pgtype.UUID        `json:"user_id"`
+	CompanyKey     string             `json:"company_key"`
+	DisplayName    string             `json:"display_name"`
+	Score          int16              `json:"score"`
+	Reason         string             `json:"reason"`
+	VacancyIds     []pgtype.UUID      `json:"vacancy_ids"`
+	Status         string             `json:"status"`
+	DismissedAt    pgtype.Timestamptz `json:"dismissed_at"`
+	ProfileVersion int32              `json:"profile_version"`
+	ComputedAt     pgtype.Timestamptz `json:"computed_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type ConsentEvent struct {
 	ID             pgtype.UUID        `json:"id"`
 	UserID         pgtype.UUID        `json:"user_id"`
@@ -116,6 +132,7 @@ type ExternalVacancy struct {
 	LastSeenAt            pgtype.Timestamptz `json:"last_seen_at"`
 	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
 	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	CompanyKey            pgtype.Text        `json:"company_key"`
 }
 
 type JobSource struct {

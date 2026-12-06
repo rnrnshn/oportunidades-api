@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rnrnshn/oportunidades-api/internal/profile"
 	"github.com/rnrnshn/oportunidades-api/pkg/db"
 	"github.com/rnrnshn/oportunidades-api/pkg/db/queries"
 )
@@ -233,4 +234,125 @@ func TestReserveSearchConcurrent(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT searches_used FROM student_profiles WHERE user_id = $1`, userID).Scan(&used); err != nil || used != 1 {
 		t.Fatalf("used = %d (%v), want 1: a refund for an old day must not touch today", used, err)
 	}
+}
+
+// TestCompanyMatchesPostgres covers company keys, candidates, the write check, dismissal and listing.
+// Needs TEST_DATABASE_URL.
+func TestCompanyMatchesPostgres(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := NewPostgresStore(pool)
+	q := queries.New(pool)
+
+	for name, want := range map[string]string{
+		"Banco Comercial e de Investimentos, S.A.":  "banco comercial e de investimentos",
+		"BANCO COMERCIAL E DE INVESTIMENTOS SA":     "banco comercial e de investimentos",
+		"Construções Moçambique, Lda.":              "construcoes mocambique",
+		"PRI - Precision Recruitment International": "pri precision recruitment international",
+		"ProX Consultoria e Serviços, Lda.":         "prox consultoria e servicos",
+		"  ":                                        "",
+	} {
+		var key *string
+		if err := pool.QueryRow(ctx, `SELECT company_key_of($1)`, name).Scan(&key); err != nil {
+			t.Fatal(err)
+		}
+		if got := ""; key != nil {
+			got = *key
+			if got != want {
+				t.Errorf("company_key_of(%q) = %q, want %q", name, got, want)
+			}
+		} else if want != "" {
+			t.Errorf("company_key_of(%q) = NULL, want %q", name, want)
+		}
+	}
+
+	userID := uuid.New()
+	mustExec(t, pool, `INSERT INTO users (id, email, password_hash, name) VALUES ('`+userID.String()+`', '`+userID.String()+`@t.local', 'x', 'Empresas')`)
+	mustExec(t, pool, `INSERT INTO student_profiles (user_id, areas, profile_version) VALUES ('`+userID.String()+`', '{"Economia, Gestão e Finanças"}', 1)`)
+	mustExec(t, pool, `INSERT INTO job_sources (key, name, base_url, allowed_hosts) VALUES ('cotest', 'Teste', 'https://example.test', '{example.test}') ON CONFLICT DO NOTHING`)
+	// Other packages' database tests share this database; leave no vacancies behind.
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM company_matches WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM matches WHERE user_id = $1`, userID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM external_vacancies WHERE source_key = 'cotest'`)
+	})
+	vacancy := func(company, area string, age time.Duration, status string) uuid.UUID {
+		t.Helper()
+		id := uuid.New()
+		if _, err := pool.Exec(ctx, `INSERT INTO external_vacancies (id, source_key, url, title, company, area, description, content_hash, status, first_seen_at, last_seen_at)
+			VALUES ($1, 'cotest', $2, 'Vaga', $3, $4, 'd', $2, $5, NOW() - $6::interval, NOW() - $6::interval)`, id, "https://example.test/"+id.String(), company, area, status, age.String()); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	econ := "Economia, Gestão e Finanças"
+	bciOpen := vacancy("BCI, S.A.", econ, 24*time.Hour, "active")
+	vacancy("BCI SA", econ, 48*time.Hour, "expired")
+	vacancy("Clínica Exemplo", "Saúde e Medicina", 24*time.Hour, "active") // other area
+	vacancy("Antiga Lda", econ, 120*24*time.Hour, "active")                // too old
+	shownID := vacancy("Já Mostrada", econ, 24*time.Hour, "active")        // already shown as a vacancy match
+	mustExec(t, pool, `INSERT INTO matches (user_id, external_vacancy_id, score, reason, item_hash, profile_version) VALUES ('`+userID.String()+`', '`+shownID.String()+`', 80, 'r', 'h', 1)`)
+
+	claim := Claim{UserID: userID, ProfileVersion: 1, Profile: profileFields(econ)}
+	since := time.Now().Add(-companyWindow)
+	candidates, err := store.CompanyCandidates(ctx, claim, 60, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 || candidates[0].Key != "bci" || candidates[0].VacancyCount != 2 || len(candidates[0].OpenVacancyIDs) != 1 || candidates[0].OpenVacancyIDs[0] != bciOpen {
+		t.Fatalf("candidates = %+v, want only BCI with 2 vacancies and 1 open", candidates)
+	}
+
+	stale := claim
+	stale.ProfileVersion = 9
+	if n, _ := store.WriteCompanies(ctx, stale, []CompanyResult{{Candidate: candidates[0], Score: 75, Reason: "r"}}); n != 0 {
+		t.Fatalf("stale profile wrote %d company matches, want 0", n)
+	}
+	if n, err := store.WriteCompanies(ctx, claim, []CompanyResult{{Candidate: candidates[0], Score: 75, Reason: "Tem publicado vagas na sua área."}}); err != nil || n != 1 {
+		t.Fatalf("write: n=%d err=%v", n, err)
+	}
+	listed, err := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, Statuses: []string{"new", "seen"}, RowLimit: 20})
+	if err != nil || len(listed) != 1 || listed[0].DisplayName == "" {
+		t.Fatalf("listed = %+v err %v", listed, err)
+	}
+	open, _ := q.ListOpenCompanyVacancies(ctx, []string{"bci"})
+	if len(open) != 1 || uuid.UUID(open[0].ID.Bytes) != bciOpen {
+		t.Fatalf("open vacancies = %+v", open)
+	}
+
+	if _, err := q.UpdateCompanyMatchStatus(ctx, queries.UpdateCompanyMatchStatusParams{ID: listed[0].ID, UserID: pgUUID(userID), Status: "dismissed"}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := store.CompanyCandidates(ctx, claim, 60, since); len(again) != 0 {
+		t.Fatalf("a dismissed company must not come back within 90 days: %+v", again)
+	}
+	mustExec(t, pool, `UPDATE company_matches SET dismissed_at = NOW() - INTERVAL '91 days' WHERE user_id = '`+userID.String()+`'`)
+	back, _ := store.CompanyCandidates(ctx, claim, 60, since)
+	if len(back) != 1 {
+		t.Fatalf("after 90 days the company must be a candidate again: %+v", back)
+	}
+	if _, err := store.WriteCompanies(ctx, claim, []CompanyResult{{Candidate: back[0], Score: 70, Reason: "r"}}); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM company_matches WHERE user_id = $1`, userID).Scan(&status); err != nil || status != "new" {
+		t.Fatalf("status after re-ranking = %q (%v), want new", status, err)
+	}
+
+	mustExec(t, pool, `UPDATE external_vacancies SET last_seen_at = NOW() - INTERVAL '100 days' WHERE company_key = 'bci'`)
+	if gone, _ := q.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: pgUUID(userID), MinScore: 60, Statuses: []string{"new", "seen"}, RowLimit: 20}); len(gone) != 0 {
+		t.Fatalf("a company with no vacancy seen in 90 days must be hidden: %+v", gone)
+	}
+}
+
+func profileFields(area string) profile.Fields {
+	return profile.Fields{Areas: []string{area}}
 }

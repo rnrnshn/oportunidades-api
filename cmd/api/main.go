@@ -249,6 +249,7 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Post("/notifications/read-all", notificationsHandler.MarkAllRead)
 	accountGroup.Post("/notifications/:id/read", notificationsHandler.MarkRead)
 	accountGroup.Patch("/matches/:id", matchesHandler.UpdateStatus)
+	accountGroup.Patch("/company-matches/:id", matchesHandler.UpdateCompanyStatus)
 	// The search cooldown lives in the matching service, so a profile change can bypass it.
 	accountGroup.Post("/matches/refresh", matchesHandler.Refresh)
 

@@ -371,6 +371,20 @@ CREATE TABLE job_sources (
   CONSTRAINT job_sources_active_needs_terms CHECK (NOT active OR terms_reviewed_at IS NOT NULL)
 );
 
+-- company_key_of normalizes a company name so spellings of one company group together:
+-- accents and punctuation removed, lower case, legal suffixes (Lda, S.A., Limitada…) dropped.
+CREATE FUNCTION company_key_of(name TEXT) RETURNS TEXT
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+AS $$
+  SELECT NULLIF(btrim(regexp_replace(regexp_replace(regexp_replace(
+    lower(translate(COALESCE(name, ''),
+      'ÁÀÂÃÄáàâãäÉÈÊËéèêëÍÌÎÏíìîïÓÒÔÕÖóòôõöÚÙÛÜúùûüÇçÑñ',
+      'AAAAAaaaaaEEEEeeeeIIIIiiiiOOOOOoooooUUUUuuuuCcNn')),
+    '[^a-z0-9]+', ' ', 'g'),
+    '(^| )(lda|limitada|sa|s a|sarl|ltd|limited|inc|plc|ep|e p|su)( |$)', ' ', 'g'),
+    ' +', ' ', 'g')), '')
+$$;
+
 CREATE TABLE external_vacancies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   source_key TEXT NOT NULL REFERENCES job_sources(key),
@@ -390,11 +404,13 @@ CREATE TABLE external_vacancies (
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   expires_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  company_key TEXT GENERATED ALWAYS AS (company_key_of(company)) STORED,
   CONSTRAINT external_vacancies_url_unique UNIQUE (url)
 );
 
 CREATE INDEX external_vacancies_active_idx ON external_vacancies (first_seen_at DESC) WHERE status = 'active';
 CREATE INDEX external_vacancies_source_idx ON external_vacancies (source_key, last_seen_at DESC);
+CREATE INDEX external_vacancies_company_idx ON external_vacancies (company_key, first_seen_at DESC) WHERE company_key IS NOT NULL;
 
 -- Sitemap URLs that were not job vacancies; rechecked only when the sitemap lastmod is newer.
 CREATE TABLE skipped_vacancy_urls (
@@ -429,6 +445,28 @@ CREATE UNIQUE INDEX matches_user_external_unique ON matches (user_id, external_v
 CREATE INDEX matches_user_list_idx ON matches (user_id, status, score DESC);
 CREATE INDEX matches_external_vacancy_idx ON matches (external_vacancy_id) WHERE external_vacancy_id IS NOT NULL;
 CREATE INDEX matches_opportunity_idx ON matches (opportunity_id) WHERE opportunity_id IS NOT NULL;
+
+-- company_matches are companies that have been hiring in the student's areas (see docs/plans/cv-job-search.md).
+-- vacancy_ids holds the active vacancies used as evidence when the company was ranked.
+CREATE TABLE company_matches (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  company_key TEXT NOT NULL,
+  display_name TEXT NOT NULL,
+  score SMALLINT NOT NULL CHECK (score BETWEEN 0 AND 100),
+  reason TEXT NOT NULL,
+  vacancy_ids UUID[] NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'seen', 'dismissed')),
+  dismissed_at TIMESTAMPTZ,
+  profile_version INTEGER NOT NULL,
+  computed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT company_matches_user_company_unique UNIQUE (user_id, company_key),
+  CONSTRAINT company_matches_dismissed_at CHECK ((status = 'dismissed') = (dismissed_at IS NOT NULL))
+);
+
+CREATE INDEX company_matches_user_list_idx ON company_matches (user_id, status, score DESC);
 
 CREATE TABLE saved_external_vacancies (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

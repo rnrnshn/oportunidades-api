@@ -131,6 +131,9 @@ type Querier interface {
 	ListCMSUniversities(ctx context.Context, arg ListCMSUniversitiesParams) ([]University, error)
 	// ListCatalogueCandidates returns open catalogue jobs in the student's country (or remote), with any existing match state.
 	ListCatalogueCandidates(ctx context.Context, arg ListCatalogueCandidatesParams) ([]ListCatalogueCandidatesRow, error)
+	// ListCompanyCandidates returns companies with vacancies first seen since `since` in the student's areas.
+	// It leaves out companies dismissed in the last 90 days and companies already shown through a vacancy match.
+	ListCompanyCandidates(ctx context.Context, arg ListCompanyCandidatesParams) ([]ListCompanyCandidatesRow, error)
 	ListCourses(ctx context.Context, arg ListCoursesParams) ([]Course, error)
 	ListCoursesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]Course, error)
 	// ListDigestMatches returns the matches for one student's digest (Matching rule 9), best first.
@@ -146,6 +149,7 @@ type Querier interface {
 	ListMentors(ctx context.Context, arg ListMentorsParams) ([]ListMentorsRow, error)
 	ListMentorshipSessionsForUser(ctx context.Context, arg ListMentorshipSessionsForUserParams) ([]MentorshipSession, error)
 	ListNotifications(ctx context.Context, userID pgtype.UUID) ([]ListNotificationsRow, error)
+	ListOpenCompanyVacancies(ctx context.Context, companyKeys []string) ([]ListOpenCompanyVacanciesRow, error)
 	ListOpportunities(ctx context.Context, arg ListOpportunitiesParams) ([]Opportunity, error)
 	ListPendingUserInvites(ctx context.Context) ([]ListPendingUserInvitesRow, error)
 	ListRecentPendingReports(ctx context.Context) ([]Report, error)
@@ -160,6 +164,8 @@ type Querier interface {
 	ListUniversities(ctx context.Context, arg ListUniversitiesParams) ([]University, error)
 	ListUniversityFeesByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityFee, error)
 	ListUniversityScholarshipsByUniversityID(ctx context.Context, universityID pgtype.UUID) ([]UniversityScholarship, error)
+	// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+	ListUserCompanyMatches(ctx context.Context, arg ListUserCompanyMatchesParams) ([]ListUserCompanyMatchesRow, error)
 	// ListUserMatches returns visible matches (score at or above the threshold) whose item is still open.
 	ListUserMatches(ctx context.Context, arg ListUserMatchesParams) ([]ListUserMatchesRow, error)
 	LockStudentForWrite(ctx context.Context, userID pgtype.UUID) (LockStudentForWriteRow, error)
@@ -218,6 +224,7 @@ type Querier interface {
 	// UnsubscribeFromDigest turns the digest off for a student (one-click unsubscribe).
 	UnsubscribeFromDigest(ctx context.Context, userID pgtype.UUID) (int64, error)
 	UpdateArticle(ctx context.Context, arg UpdateArticleParams) (Article, error)
+	UpdateCompanyMatchStatus(ctx context.Context, arg UpdateCompanyMatchStatusParams) (UpdateCompanyMatchStatusRow, error)
 	UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Course, error)
 	UpdateMatchStatus(ctx context.Context, arg UpdateMatchStatusParams) (UpdateMatchStatusRow, error)
 	UpdateMentorshipSessionStatus(ctx context.Context, arg UpdateMentorshipSessionStatusParams) (MentorshipSession, error)
@@ -228,6 +235,9 @@ type Querier interface {
 	UpdateUserPasswordByID(ctx context.Context, arg UpdateUserPasswordByIDParams) (User, error)
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
 	UpsertAdminUser(ctx context.Context, arg UpsertAdminUserParams) (User, error)
+	// UpsertCompanyMatch stores a company ranking only if the profile version still matches (write-time check).
+	// A company dismissed more than 90 days ago (it was a candidate again) returns to 'new'.
+	UpsertCompanyMatch(ctx context.Context, arg UpsertCompanyMatchParams) (int64, error)
 	UpsertExternalMatch(ctx context.Context, arg UpsertExternalMatchParams) error
 	// UpsertExternalVacancy keeps hidden and promoted rows as they are and reactivates expired rows seen again.
 	UpsertExternalVacancy(ctx context.Context, arg UpsertExternalVacancyParams) error

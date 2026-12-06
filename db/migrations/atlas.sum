@@ -1,4 +1,4 @@
-h1:7+imSI5KpOY4g2MOfc2MwImwZjjXql4vPgoEtYzsqzE=
+h1:Ft6rSn0O21VVxGWEsVY4Tx3veB3fbvtl6HGs1HmjE5c=
 20260417231418_initial_schema.sql h1:OaQTOMQbx0c9E3Wvs50tRjGqAhtIwSv1zIvWyGHLxqg=
 20260417234207_add_mentorship.sql h1:yV5uNYldjM9afgjgLWR+IJF75yosc7ngPoOyXZZ4KD0=
 20260418000227_add_articles.sql h1:8kLNhQ1e2yDJfZXOZSclshMApFItcyN3bo7K2JXhyXk=
@@ -15,3 +15,4 @@ h1:7+imSI5KpOY4g2MOfc2MwImwZjjXql4vPgoEtYzsqzE=
 20261204130000_add_match_batch_counters.sql h1:d1nYeYN/ZvDyHvP4F2Qpv0YKhMqJ6z+l2uSqAAPA/Nc=
 20261206120000_add_refresh_token_rotated_at.sql h1:qZ0Frn5dMtv5ok6cHugKPCCkcK99I67EVv0cVJexqUI=
 20261206130000_add_search_quota.sql h1:6IZk1lrmOVKTESk7gnlUia+Mpmh1YagNrHzse5gQrs0=
+20261206140000_add_company_matches.sql h1:uvRh4Sh2sBYfgjUMR7hydTC/YN3c9RLsfLypi9J5cFY=

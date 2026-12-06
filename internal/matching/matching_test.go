@@ -129,6 +129,11 @@ type fakeStore struct {
 	quotaDay  time.Time
 	quotaUsed int
 	refunds   int
+	// Company matches.
+	companies      []CompanyCandidate
+	companyErr     error
+	companyWrites  []CompanyResult
+	companiesSince time.Time
 }
 
 func (s *fakeStore) Enqueue(context.Context) (int64, error) { return 0, nil }
@@ -174,6 +179,15 @@ func (s *fakeStore) RefundSearch(_ context.Context, _ uuid.UUID, day time.Time) 
 	return nil
 }
 
+func (s *fakeStore) CompanyCandidates(_ context.Context, _ Claim, _ int, since time.Time) ([]CompanyCandidate, error) {
+	s.companiesSince = since
+	return s.companies, s.companyErr
+}
+func (s *fakeStore) WriteCompanies(_ context.Context, _ Claim, results []CompanyResult) (int, error) {
+	s.companyWrites = append(s.companyWrites, results...)
+	return len(results), nil
+}
+
 // readyClaim is a claim whose profile passes profile.Readiness.
 func readyClaim() Claim {
 	return Claim{
@@ -185,7 +199,18 @@ func readyClaim() Claim {
 	}
 }
 
-type fakeRanker struct{ err error }
+type fakeRanker struct{ err, companyErr error }
+
+func (r fakeRanker) RankCompanies(_ context.Context, _ profile.Fields, companies []CompanyCandidate) ([]CompanyResult, error) {
+	if r.companyErr != nil {
+		return nil, r.companyErr
+	}
+	results := make([]CompanyResult, len(companies))
+	for i, c := range companies {
+		results[i] = CompanyResult{Candidate: c, Score: 70, Reason: "tem publicado vagas na sua área"}
+	}
+	return results, nil
+}
 
 func (r fakeRanker) Rank(_ context.Context, _ profile.Fields, cands []Candidate) ([]Result, error) {
 	if r.err != nil {
@@ -367,4 +392,71 @@ func TestSearchNowQuota(t *testing.T) {
 			t.Fatalf("err %v used %d", err, store.quotaUsed)
 		}
 	})
+}
+
+func TestCompanyNeedsRanking(t *testing.T) {
+	ranked := now.Add(-time.Hour)
+	cases := map[string]struct {
+		c    CompanyCandidate
+		want bool
+	}{
+		"never ranked":                  {CompanyCandidate{LatestSeen: now}, true},
+		"ranked, nothing new":           {CompanyCandidate{HasMatch: true, MatchProfileVersion: 2, MatchComputedAt: &ranked, LatestSeen: ranked.Add(-time.Hour)}, false},
+		"new vacancy since the ranking": {CompanyCandidate{HasMatch: true, MatchProfileVersion: 2, MatchComputedAt: &ranked, LatestSeen: now}, true},
+		"profile changed since ranking": {CompanyCandidate{HasMatch: true, MatchProfileVersion: 1, MatchComputedAt: &ranked, LatestSeen: ranked.Add(-time.Hour)}, true},
+	}
+	for name, tc := range cases {
+		if got := tc.c.NeedsRanking(2); got != tc.want {
+			t.Errorf("%s: NeedsRanking = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestSearchNowCompanies(t *testing.T) {
+	ranked := now.Add(-time.Hour)
+	companies := []CompanyCandidate{
+		{Key: "bci", Name: "BCI", LatestSeen: now},
+		{Key: "cmc", Name: "CMC", HasMatch: true, MatchProfileVersion: 0, MatchComputedAt: &ranked, LatestSeen: ranked.Add(-time.Hour)},
+	}
+	store := &fakeStore{claims: []Claim{readyClaim()}, candidates: pendingCandidates(3), companies: companies}
+	result, err := newTestService(store, fakeRanker{}, true).SearchNow(context.Background(), uuid.New())
+	if err != nil || result.Companies != 1 || len(store.companyWrites) != 1 || store.companyWrites[0].Candidate.Key != "bci" {
+		t.Fatalf("result %+v err %v writes %+v, want only the unranked company", result, err, store.companyWrites)
+	}
+	if !store.companiesSince.Equal(now.Add(-companyWindow)) {
+		t.Fatalf("since = %v, want 90 days ago", store.companiesSince)
+	}
+
+	failing := &fakeStore{claims: []Claim{readyClaim()}, candidates: pendingCandidates(3), companies: companies[:1]}
+	result, err = newTestService(failing, fakeRanker{companyErr: errors.New("model down")}, true).SearchNow(context.Background(), uuid.New())
+	if err != nil || result.Ranked != 3 || result.Companies != 0 || failing.refunds != 0 {
+		t.Fatalf("company failure must not fail the search: result %+v err %v refunds %d", result, err, failing.refunds)
+	}
+}
+
+func TestLLMRankerCompanies(t *testing.T) {
+	fake := &llmtest.Fake{Handler: func(_ context.Context, req llm.Request) (json.RawMessage, error) {
+		if !strings.Contains(req.System, "Nunca prometas contratação") {
+			t.Error("company prompt must forbid hiring promises")
+		}
+		return json.RawMessage(`{"results":[{"id":"c1","score":88,"reason":"Tem publicado vagas de contabilidade."},{"id":"c9","score":50,"reason":"x"},{"id":"c1","score":1,"reason":"duplicate"}]}`), nil
+	}}
+	companies := []CompanyCandidate{{Key: "contact", Name: "CONTACT"}, {Key: "b", Name: "B", Titles: []string{"1", "2", "3", "4", "5", "6"}}}
+	results, err := NewLLMRanker(fake).RankCompanies(context.Background(), profile.Fields{Course: "Economia"}, companies)
+	if err != nil || len(results) != 1 || results[0].Candidate.Key != "b" || results[0].Score != 88 {
+		t.Fatalf("results %+v err %v", results, err)
+	}
+	var in struct {
+		Empresas []struct {
+			Titles []string `json:"titulos_recentes"`
+			Agency bool     `json:"agencia_recrutamento"`
+		} `json:"empresas"`
+	}
+	_ = json.Unmarshal([]byte(fake.Calls()[0].Input), &in)
+	if len(in.Empresas) != 2 || len(in.Empresas[1].Titles) != companyTitles || !in.Empresas[0].Agency || in.Empresas[1].Agency {
+		t.Fatalf("input %+v, want 2 companies with at most %d titles", in, companyTitles)
+	}
+	if results, err := NewLLMRanker(fake).RankCompanies(context.Background(), profile.Fields{}, nil); err != nil || results != nil || len(fake.Calls()) != 1 {
+		t.Fatal("no companies must mean no model call")
+	}
 }

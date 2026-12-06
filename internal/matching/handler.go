@@ -31,6 +31,33 @@ type Queries interface {
 	CountUserMatches(ctx context.Context, arg queries.CountUserMatchesParams) (int64, error)
 	UpdateMatchStatus(ctx context.Context, arg queries.UpdateMatchStatusParams) (queries.UpdateMatchStatusRow, error)
 	RequestMatchRefresh(ctx context.Context, userID pgtype.UUID) (int64, error)
+	ListUserCompanyMatches(ctx context.Context, arg queries.ListUserCompanyMatchesParams) ([]queries.ListUserCompanyMatchesRow, error)
+	ListOpenCompanyVacancies(ctx context.Context, companyKeys []string) ([]queries.ListOpenCompanyVacanciesRow, error)
+	UpdateCompanyMatchStatus(ctx context.Context, arg queries.UpdateCompanyMatchStatusParams) (queries.UpdateCompanyMatchStatusRow, error)
+}
+
+// companyListLimit and companyVacanciesShown cap the companies section of GET /matches.
+const (
+	companyListLimit      = 20
+	companyVacanciesShown = 5
+)
+
+type companyVacancy struct {
+	ID       string     `json:"id"`
+	Title    string     `json:"title"`
+	URL      string     `json:"url"`
+	Deadline *time.Time `json:"deadline"`
+}
+
+type companyMatchResponse struct {
+	ID         string           `json:"id"`
+	Name       string           `json:"name"`
+	Agency     bool             `json:"agency"`
+	Score      int16            `json:"score"`
+	Reason     string           `json:"reason"`
+	Status     string           `json:"status"`
+	ComputedAt time.Time        `json:"computed_at"`
+	Vacancies  []companyVacancy `json:"vacancies"`
 }
 
 type Handler struct {
@@ -104,7 +131,76 @@ func (h *Handler) List(c *fiber.Ctx) error {
 		data[i] = matchResponse{ID: uuid.UUID(row.ID.Bytes).String(), Score: row.Score, Reason: row.Reason, Status: row.Status, ComputedAt: row.ComputedAt.Time, Item: item}
 	}
 	totalPages := (total + int64(perPage) - 1) / int64(perPage)
-	return c.JSON(fiber.Map{"data": data, "meta": fiber.Map{"page": page, "per_page": perPage, "total": total, "total_pages": totalPages}})
+	companies, err := h.companyMatches(c.UserContext(), user, statuses)
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"data": data, "meta": fiber.Map{"page": page, "per_page": perPage, "total": total, "total_pages": totalPages}, "companies": companies})
+}
+
+// companyMatches lists company matches in the same status filter, each with its open vacancies.
+func (h *Handler) companyMatches(ctx context.Context, user pgtype.UUID, statuses []string) ([]companyMatchResponse, error) {
+	rows, err := h.queries.ListUserCompanyMatches(ctx, queries.ListUserCompanyMatchesParams{UserID: user, MinScore: int32(h.minScore), Statuses: statuses, RowLimit: companyListLimit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]companyMatchResponse, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	keys := make([]string, len(rows))
+	for i, row := range rows {
+		keys[i] = row.CompanyKey
+	}
+	vacancies, err := h.queries.ListOpenCompanyVacancies(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	byCompany := map[string][]companyVacancy{}
+	for _, v := range vacancies {
+		if len(byCompany[v.CompanyKey]) < companyVacanciesShown {
+			byCompany[v.CompanyKey] = append(byCompany[v.CompanyKey], companyVacancy{ID: uuid.UUID(v.ID.Bytes).String(), Title: v.Title, URL: v.Url, Deadline: timePtr(v.Deadline)})
+		}
+	}
+	for i, row := range rows {
+		list := byCompany[row.CompanyKey]
+		if list == nil {
+			list = []companyVacancy{}
+		}
+		out[i] = companyMatchResponse{ID: uuid.UUID(row.ID.Bytes).String(), Name: row.DisplayName, Agency: IsRecruitmentAgency(row.CompanyKey), Score: row.Score, Reason: row.Reason, Status: row.Status, ComputedAt: row.ComputedAt.Time, Vacancies: list}
+	}
+	return out, nil
+}
+
+// UpdateCompanyStatus marks a company match seen or dismissed (a dismissal lasts 90 days).
+func (h *Handler) UpdateCompanyStatus(c *fiber.Ctx) error {
+	user, err := currentUser(c)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return apierror.NotFound("Empresa não encontrada.")
+	}
+	var input struct {
+		Status string `json:"status"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return apierror.Validation("Corpo do pedido inválido.", nil)
+	}
+	errs := validation.New()
+	errs.Enum("status", input.Status, []string{"new", "seen", "dismissed"}, "Estado inválido.")
+	if errs.HasAny() {
+		return apierror.Validation("Dados inválidos.", errs.Details())
+	}
+	row, err := h.queries.UpdateCompanyMatchStatus(c.UserContext(), queries.UpdateCompanyMatchStatusParams{ID: pgUUID(id), UserID: user, Status: input.Status})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return apierror.NotFound("Empresa não encontrada.")
+	}
+	if err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"data": fiber.Map{"id": uuid.UUID(row.ID.Bytes).String(), "status": row.Status}})
 }
 
 func (h *Handler) UpdateStatus(c *fiber.Ctx) error {

@@ -67,6 +67,10 @@ type Store interface {
 	ReserveSearch(ctx context.Context, userID uuid.UUID, day time.Time) (bool, error)
 	// RefundSearch gives back a reserved search that failed on our side.
 	RefundSearch(ctx context.Context, userID uuid.UUID, day time.Time) error
+	// CompanyCandidates lists companies hiring in the student's areas since `since`.
+	CompanyCandidates(ctx context.Context, claim Claim, minScore int, since time.Time) ([]CompanyCandidate, error)
+	// WriteCompanies stores company rankings if the profile version still matches; it returns how many were stored.
+	WriteCompanies(ctx context.Context, claim Claim, results []CompanyResult) (int, error)
 }
 
 type PostgresStore struct {
@@ -281,6 +285,51 @@ func (s *PostgresStore) ReserveSearch(ctx context.Context, userID uuid.UUID, day
 
 func (s *PostgresStore) RefundSearch(ctx context.Context, userID uuid.UUID, day time.Time) error {
 	return s.queries.RefundSearch(ctx, queries.RefundSearchParams{UserID: pgUUID(userID), Today: pgtype.Date{Time: day, Valid: true}})
+}
+
+func (s *PostgresStore) CompanyCandidates(ctx context.Context, claim Claim, minScore int, since time.Time) ([]CompanyCandidate, error) {
+	if len(claim.Profile.Areas) == 0 {
+		return nil, nil
+	}
+	rows, err := s.queries.ListCompanyCandidates(ctx, queries.ListCompanyCandidatesParams{
+		UserID: pgUUID(claim.UserID), Since: pgtype.Timestamptz{Time: since, Valid: true}, Areas: claim.Profile.Areas,
+		MinScore: int32(minScore), RowLimit: companyCandidateLimit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("matching: company candidates: %w", err)
+	}
+	out := make([]CompanyCandidate, len(rows))
+	for i, row := range rows {
+		ids := make([]uuid.UUID, 0, len(row.OpenVacancyIds))
+		for _, id := range row.OpenVacancyIds {
+			ids = append(ids, uuid.UUID(id.Bytes))
+		}
+		out[i] = CompanyCandidate{
+			Key: row.CompanyKey, Name: row.DisplayName, VacancyCount: int(row.VacancyCount), LatestSeen: row.LatestSeen.Time,
+			Titles: row.Titles, Areas: row.Areas, Locations: row.Locations, OpenVacancyIDs: ids,
+			HasMatch: row.HasMatch, MatchProfileVersion: row.MatchProfileVersion, MatchComputedAt: timePtr(row.MatchComputedAt),
+		}
+	}
+	return out, nil
+}
+
+func (s *PostgresStore) WriteCompanies(ctx context.Context, claim Claim, results []CompanyResult) (int, error) {
+	stored := 0
+	for _, result := range results {
+		ids := make([]pgtype.UUID, len(result.Candidate.OpenVacancyIDs))
+		for i, id := range result.Candidate.OpenVacancyIDs {
+			ids[i] = pgUUID(id)
+		}
+		n, err := s.queries.UpsertCompanyMatch(ctx, queries.UpsertCompanyMatchParams{
+			UserID: pgUUID(claim.UserID), CompanyKey: result.Candidate.Key, DisplayName: result.Candidate.Name,
+			Score: result.Score, Reason: result.Reason, VacancyIds: ids, ProfileVersion: claim.ProfileVersion,
+		})
+		if err != nil {
+			return stored, fmt.Errorf("matching: write company match: %w", err)
+		}
+		stored += int(n)
+	}
+	return stored, nil
 }
 
 func upsert(ctx context.Context, q *queries.Queries, user pgtype.UUID, result Result, reason string, version int32) error {

@@ -35,6 +35,8 @@ func (e *IncompleteError) Error() string { return "matching: profile not ready t
 type SearchResult struct {
 	Ranked  int `json:"ranked"`
 	Pending int `json:"pending"`
+	// Companies is how many company matches this search stored or refreshed.
+	Companies int `json:"companies"`
 }
 
 // SearchNow runs a search for one student while they wait on the site. The profile must be
@@ -129,11 +131,41 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 	}
 	switch outcome {
 	case OutcomeWritten:
-		s.cfg.Log.Info().Str("user_id", userID.String()).Int("ranked", len(results)).Int("left", len(remaining)).Msg("on-site search done")
-		return SearchResult{Ranked: len(results), Pending: len(remaining)}, nil
+		companies := s.searchCompanies(ctx, claim, now)
+		s.cfg.Log.Info().Str("user_id", userID.String()).Int("ranked", len(results)).Int("left", len(remaining)).Int("companies", companies).Msg("on-site search done")
+		return SearchResult{Ranked: len(results), Pending: len(remaining), Companies: companies}, nil
 	case OutcomeStale:
 		return fail(ErrProfileChanged)
 	default:
 		return fail(ErrNotEligible)
 	}
+}
+
+// searchCompanies ranks companies hiring in the student's areas. The vacancy results are already
+// stored, so a failure here is logged and the search still counts as done.
+func (s *Service) searchCompanies(ctx context.Context, claim Claim, now time.Time) int {
+	candidates, err := s.store.CompanyCandidates(ctx, claim, s.cfg.MinScore, now.Add(-companyWindow))
+	if err != nil {
+		s.cfg.Log.Error().Err(err).Str("user_id", claim.UserID.String()).Msg("company candidates failed")
+		return 0
+	}
+	var pending []CompanyCandidate
+	for _, c := range candidates {
+		if c.NeedsRanking(claim.ProfileVersion) {
+			pending = append(pending, c)
+		}
+	}
+	if len(pending) == 0 {
+		return 0
+	}
+	results, err := s.ranker.RankCompanies(ctx, claim.Profile, pending)
+	if err != nil {
+		s.cfg.Log.Error().Err(err).Str("user_id", claim.UserID.String()).Msg("company ranking failed")
+		return 0
+	}
+	stored, err := s.store.WriteCompanies(ctx, claim, results)
+	if err != nil {
+		s.cfg.Log.Error().Err(err).Str("user_id", claim.UserID.String()).Msg("company write failed")
+	}
+	return stored
 }

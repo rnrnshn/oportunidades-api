@@ -365,6 +365,101 @@ func (q *Queries) ListCatalogueCandidates(ctx context.Context, arg ListCatalogue
 	return items, nil
 }
 
+const listCompanyCandidates = `-- name: ListCompanyCandidates :many
+SELECT v.company_key::text AS company_key,
+  (array_agg(v.company ORDER BY v.first_seen_at DESC))[1]::text AS display_name,
+  COUNT(*)::int AS vacancy_count,
+  MAX(v.first_seen_at)::timestamptz AS latest_seen,
+  (array_agg(v.title ORDER BY v.first_seen_at DESC))::text[] AS titles,
+  (array_agg(DISTINCT v.area))::text[] AS areas,
+  (array_agg(DISTINCT COALESCE(v.location, '')))::text[] AS locations,
+  COALESCE(array_agg(v.id) FILTER (WHERE v.status = 'active' AND (v.deadline IS NULL OR v.deadline > NOW())), '{}')::uuid[] AS open_vacancy_ids,
+  (cm.id IS NOT NULL)::boolean AS has_match,
+  COALESCE(cm.profile_version, 0)::int AS match_profile_version,
+  cm.computed_at AS match_computed_at
+FROM external_vacancies v
+LEFT JOIN company_matches cm ON cm.user_id = $1 AND cm.company_key = v.company_key
+WHERE v.company_key IS NOT NULL
+  AND v.first_seen_at > $2::timestamptz
+  AND v.area = ANY($3::text[])
+  AND v.status IN ('active', 'expired', 'promoted')
+  AND (cm.id IS NULL OR cm.status <> 'dismissed' OR cm.dismissed_at <= NOW() - INTERVAL '90 days')
+  AND NOT EXISTS (
+    SELECT 1 FROM matches m
+    JOIN external_vacancies ev ON ev.id = m.external_vacancy_id
+    WHERE m.user_id = $1
+      AND ev.company_key = v.company_key
+      AND ev.status = 'active'
+      AND m.status <> 'dismissed'
+      AND m.score >= $4::int
+  )
+GROUP BY v.company_key, cm.id, cm.profile_version, cm.computed_at
+ORDER BY latest_seen DESC
+LIMIT $5::int
+`
+
+type ListCompanyCandidatesParams struct {
+	UserID   pgtype.UUID        `json:"user_id"`
+	Since    pgtype.Timestamptz `json:"since"`
+	Areas    []string           `json:"areas"`
+	MinScore int32              `json:"min_score"`
+	RowLimit int32              `json:"row_limit"`
+}
+
+type ListCompanyCandidatesRow struct {
+	CompanyKey          string             `json:"company_key"`
+	DisplayName         string             `json:"display_name"`
+	VacancyCount        int32              `json:"vacancy_count"`
+	LatestSeen          pgtype.Timestamptz `json:"latest_seen"`
+	Titles              []string           `json:"titles"`
+	Areas               []string           `json:"areas"`
+	Locations           []string           `json:"locations"`
+	OpenVacancyIds      []pgtype.UUID      `json:"open_vacancy_ids"`
+	HasMatch            bool               `json:"has_match"`
+	MatchProfileVersion int32              `json:"match_profile_version"`
+	MatchComputedAt     pgtype.Timestamptz `json:"match_computed_at"`
+}
+
+// ListCompanyCandidates returns companies with vacancies first seen since `since` in the student's areas.
+// It leaves out companies dismissed in the last 90 days and companies already shown through a vacancy match.
+func (q *Queries) ListCompanyCandidates(ctx context.Context, arg ListCompanyCandidatesParams) ([]ListCompanyCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listCompanyCandidates,
+		arg.UserID,
+		arg.Since,
+		arg.Areas,
+		arg.MinScore,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCompanyCandidatesRow{}
+	for rows.Next() {
+		var i ListCompanyCandidatesRow
+		if err := rows.Scan(
+			&i.CompanyKey,
+			&i.DisplayName,
+			&i.VacancyCount,
+			&i.LatestSeen,
+			&i.Titles,
+			&i.Areas,
+			&i.Locations,
+			&i.OpenVacancyIds,
+			&i.HasMatch,
+			&i.MatchProfileVersion,
+			&i.MatchComputedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExternalCandidates = `-- name: ListExternalCandidates :many
 SELECT v.id, v.title, v.company, v.description, v.area, v.location, v.is_remote, v.deadline, v.first_seen_at, v.country_code, v.content_hash,
   m.status AS match_status, m.item_hash AS match_item_hash, m.profile_version AS match_profile_version
@@ -425,6 +520,114 @@ func (q *Queries) ListExternalCandidates(ctx context.Context, arg ListExternalCa
 			&i.MatchStatus,
 			&i.MatchItemHash,
 			&i.MatchProfileVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenCompanyVacancies = `-- name: ListOpenCompanyVacancies :many
+SELECT v.company_key::text AS company_key, v.id, v.title, v.url, v.deadline
+FROM external_vacancies v
+WHERE v.company_key = ANY($1::text[])
+  AND v.status = 'active'
+  AND (v.deadline IS NULL OR v.deadline > NOW())
+ORDER BY v.first_seen_at DESC
+`
+
+type ListOpenCompanyVacanciesRow struct {
+	CompanyKey string             `json:"company_key"`
+	ID         pgtype.UUID        `json:"id"`
+	Title      string             `json:"title"`
+	Url        string             `json:"url"`
+	Deadline   pgtype.Timestamptz `json:"deadline"`
+}
+
+func (q *Queries) ListOpenCompanyVacancies(ctx context.Context, companyKeys []string) ([]ListOpenCompanyVacanciesRow, error) {
+	rows, err := q.db.Query(ctx, listOpenCompanyVacancies, companyKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenCompanyVacanciesRow{}
+	for rows.Next() {
+		var i ListOpenCompanyVacanciesRow
+		if err := rows.Scan(
+			&i.CompanyKey,
+			&i.ID,
+			&i.Title,
+			&i.Url,
+			&i.Deadline,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserCompanyMatches = `-- name: ListUserCompanyMatches :many
+SELECT cm.id, cm.company_key, cm.display_name, cm.score, cm.reason, cm.status, cm.computed_at
+FROM company_matches cm
+WHERE cm.user_id = $1
+  AND cm.score >= $2::int
+  AND cm.status = ANY($3::text[])
+  AND EXISTS (
+    SELECT 1 FROM external_vacancies v
+    WHERE v.company_key = cm.company_key AND v.last_seen_at > NOW() - INTERVAL '90 days'
+  )
+ORDER BY cm.score DESC, cm.computed_at DESC
+LIMIT $4::int
+`
+
+type ListUserCompanyMatchesParams struct {
+	UserID   pgtype.UUID `json:"user_id"`
+	MinScore int32       `json:"min_score"`
+	Statuses []string    `json:"statuses"`
+	RowLimit int32       `json:"row_limit"`
+}
+
+type ListUserCompanyMatchesRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	CompanyKey  string             `json:"company_key"`
+	DisplayName string             `json:"display_name"`
+	Score       int16              `json:"score"`
+	Reason      string             `json:"reason"`
+	Status      string             `json:"status"`
+	ComputedAt  pgtype.Timestamptz `json:"computed_at"`
+}
+
+// ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+func (q *Queries) ListUserCompanyMatches(ctx context.Context, arg ListUserCompanyMatchesParams) ([]ListUserCompanyMatchesRow, error) {
+	rows, err := q.db.Query(ctx, listUserCompanyMatches,
+		arg.UserID,
+		arg.MinScore,
+		arg.Statuses,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUserCompanyMatchesRow{}
+	for rows.Next() {
+		var i ListUserCompanyMatchesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CompanyKey,
+			&i.DisplayName,
+			&i.Score,
+			&i.Reason,
+			&i.Status,
+			&i.ComputedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -664,6 +867,33 @@ func (q *Queries) ReserveSearch(ctx context.Context, arg ReserveSearchParams) (i
 	return searches_used, err
 }
 
+const updateCompanyMatchStatus = `-- name: UpdateCompanyMatchStatus :one
+UPDATE company_matches
+SET status = $1::text,
+    dismissed_at = CASE WHEN $1::text = 'dismissed' THEN NOW() ELSE NULL END,
+    updated_at = NOW()
+WHERE id = $2 AND user_id = $3
+RETURNING id, status
+`
+
+type UpdateCompanyMatchStatusParams struct {
+	Status string      `json:"status"`
+	ID     pgtype.UUID `json:"id"`
+	UserID pgtype.UUID `json:"user_id"`
+}
+
+type UpdateCompanyMatchStatusRow struct {
+	ID     pgtype.UUID `json:"id"`
+	Status string      `json:"status"`
+}
+
+func (q *Queries) UpdateCompanyMatchStatus(ctx context.Context, arg UpdateCompanyMatchStatusParams) (UpdateCompanyMatchStatusRow, error) {
+	row := q.db.QueryRow(ctx, updateCompanyMatchStatus, arg.Status, arg.ID, arg.UserID)
+	var i UpdateCompanyMatchStatusRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
 const updateMatchStatus = `-- name: UpdateMatchStatus :one
 UPDATE matches
 SET status = $3
@@ -688,6 +918,51 @@ func (q *Queries) UpdateMatchStatus(ctx context.Context, arg UpdateMatchStatusPa
 	var i UpdateMatchStatusRow
 	err := row.Scan(&i.ID, &i.Status)
 	return i, err
+}
+
+const upsertCompanyMatch = `-- name: UpsertCompanyMatch :execrows
+INSERT INTO company_matches (user_id, company_key, display_name, score, reason, vacancy_ids, profile_version)
+SELECT $1, $2::text, $3::text, $4::smallint,
+  $5::text, $6::uuid[], $7::int
+WHERE EXISTS (SELECT 1 FROM student_profiles sp WHERE sp.user_id = $1 AND sp.profile_version = $7::int)
+ON CONFLICT (user_id, company_key) DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  score = EXCLUDED.score,
+  reason = EXCLUDED.reason,
+  vacancy_ids = EXCLUDED.vacancy_ids,
+  profile_version = EXCLUDED.profile_version,
+  computed_at = NOW(),
+  updated_at = NOW(),
+  status = CASE WHEN company_matches.status = 'dismissed' THEN 'new' ELSE company_matches.status END,
+  dismissed_at = NULL
+`
+
+type UpsertCompanyMatchParams struct {
+	UserID         pgtype.UUID   `json:"user_id"`
+	CompanyKey     string        `json:"company_key"`
+	DisplayName    string        `json:"display_name"`
+	Score          int16         `json:"score"`
+	Reason         string        `json:"reason"`
+	VacancyIds     []pgtype.UUID `json:"vacancy_ids"`
+	ProfileVersion int32         `json:"profile_version"`
+}
+
+// UpsertCompanyMatch stores a company ranking only if the profile version still matches (write-time check).
+// A company dismissed more than 90 days ago (it was a candidate again) returns to 'new'.
+func (q *Queries) UpsertCompanyMatch(ctx context.Context, arg UpsertCompanyMatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertCompanyMatch,
+		arg.UserID,
+		arg.CompanyKey,
+		arg.DisplayName,
+		arg.Score,
+		arg.Reason,
+		arg.VacancyIds,
+		arg.ProfileVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertExternalMatch = `-- name: UpsertExternalMatch :exec

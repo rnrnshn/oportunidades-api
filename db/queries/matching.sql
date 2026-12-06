@@ -224,3 +224,85 @@ SET searches_used = searches_used - 1
 WHERE user_id = sqlc.arg(user_id)
   AND search_date = sqlc.arg(today)::date
   AND searches_used > 0;
+
+-- ListCompanyCandidates returns companies with vacancies first seen since `since` in the student's areas.
+-- It leaves out companies dismissed in the last 90 days and companies already shown through a vacancy match.
+-- name: ListCompanyCandidates :many
+SELECT v.company_key::text AS company_key,
+  (array_agg(v.company ORDER BY v.first_seen_at DESC))[1]::text AS display_name,
+  COUNT(*)::int AS vacancy_count,
+  MAX(v.first_seen_at)::timestamptz AS latest_seen,
+  (array_agg(v.title ORDER BY v.first_seen_at DESC))::text[] AS titles,
+  (array_agg(DISTINCT v.area))::text[] AS areas,
+  (array_agg(DISTINCT COALESCE(v.location, '')))::text[] AS locations,
+  COALESCE(array_agg(v.id) FILTER (WHERE v.status = 'active' AND (v.deadline IS NULL OR v.deadline > NOW())), '{}')::uuid[] AS open_vacancy_ids,
+  (cm.id IS NOT NULL)::boolean AS has_match,
+  COALESCE(cm.profile_version, 0)::int AS match_profile_version,
+  cm.computed_at AS match_computed_at
+FROM external_vacancies v
+LEFT JOIN company_matches cm ON cm.user_id = sqlc.arg(user_id) AND cm.company_key = v.company_key
+WHERE v.company_key IS NOT NULL
+  AND v.first_seen_at > sqlc.arg(since)::timestamptz
+  AND v.area = ANY(sqlc.arg(areas)::text[])
+  AND v.status IN ('active', 'expired', 'promoted')
+  AND (cm.id IS NULL OR cm.status <> 'dismissed' OR cm.dismissed_at <= NOW() - INTERVAL '90 days')
+  AND NOT EXISTS (
+    SELECT 1 FROM matches m
+    JOIN external_vacancies ev ON ev.id = m.external_vacancy_id
+    WHERE m.user_id = sqlc.arg(user_id)
+      AND ev.company_key = v.company_key
+      AND ev.status = 'active'
+      AND m.status <> 'dismissed'
+      AND m.score >= sqlc.arg(min_score)::int
+  )
+GROUP BY v.company_key, cm.id, cm.profile_version, cm.computed_at
+ORDER BY latest_seen DESC
+LIMIT sqlc.arg(row_limit)::int;
+
+-- UpsertCompanyMatch stores a company ranking only if the profile version still matches (write-time check).
+-- A company dismissed more than 90 days ago (it was a candidate again) returns to 'new'.
+-- name: UpsertCompanyMatch :execrows
+INSERT INTO company_matches (user_id, company_key, display_name, score, reason, vacancy_ids, profile_version)
+SELECT sqlc.arg(user_id), sqlc.arg(company_key)::text, sqlc.arg(display_name)::text, sqlc.arg(score)::smallint,
+  sqlc.arg(reason)::text, sqlc.arg(vacancy_ids)::uuid[], sqlc.arg(profile_version)::int
+WHERE EXISTS (SELECT 1 FROM student_profiles sp WHERE sp.user_id = sqlc.arg(user_id) AND sp.profile_version = sqlc.arg(profile_version)::int)
+ON CONFLICT (user_id, company_key) DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  score = EXCLUDED.score,
+  reason = EXCLUDED.reason,
+  vacancy_ids = EXCLUDED.vacancy_ids,
+  profile_version = EXCLUDED.profile_version,
+  computed_at = NOW(),
+  updated_at = NOW(),
+  status = CASE WHEN company_matches.status = 'dismissed' THEN 'new' ELSE company_matches.status END,
+  dismissed_at = NULL;
+
+-- ListUserCompanyMatches lists companies still hiring (a vacancy seen in the last 90 days).
+-- name: ListUserCompanyMatches :many
+SELECT cm.id, cm.company_key, cm.display_name, cm.score, cm.reason, cm.status, cm.computed_at
+FROM company_matches cm
+WHERE cm.user_id = sqlc.arg(user_id)
+  AND cm.score >= sqlc.arg(min_score)::int
+  AND cm.status = ANY(sqlc.arg(statuses)::text[])
+  AND EXISTS (
+    SELECT 1 FROM external_vacancies v
+    WHERE v.company_key = cm.company_key AND v.last_seen_at > NOW() - INTERVAL '90 days'
+  )
+ORDER BY cm.score DESC, cm.computed_at DESC
+LIMIT sqlc.arg(row_limit)::int;
+
+-- name: ListOpenCompanyVacancies :many
+SELECT v.company_key::text AS company_key, v.id, v.title, v.url, v.deadline
+FROM external_vacancies v
+WHERE v.company_key = ANY(sqlc.arg(company_keys)::text[])
+  AND v.status = 'active'
+  AND (v.deadline IS NULL OR v.deadline > NOW())
+ORDER BY v.first_seen_at DESC;
+
+-- name: UpdateCompanyMatchStatus :one
+UPDATE company_matches
+SET status = sqlc.arg(status)::text,
+    dismissed_at = CASE WHEN sqlc.arg(status)::text = 'dismissed' THEN NOW() ELSE NULL END,
+    updated_at = NOW()
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
+RETURNING id, status;
