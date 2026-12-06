@@ -117,6 +117,7 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 		if err != nil {
 			return fail(err)
 		}
+		BoostPartners(results)
 	}
 
 	local := now.In(s.cfg.Location)

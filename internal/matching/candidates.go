@@ -33,6 +33,8 @@ type Candidate struct {
 	Deadline     *time.Time
 	Seen         time.Time
 	Hash         string
+	// Partner: a verified catalogue vacancy published by a partner (cms_partner) account.
+	Partner bool
 
 	HasMatch            bool
 	MatchHash           string
@@ -79,4 +81,17 @@ func SelectBatch(pending []Candidate, now time.Time) []Candidate {
 		batch = batch[:batchSize]
 	}
 	return batch
+}
+
+// partnerBoost lifts partner vacancies so they rank first when scores are close (R10). It is
+// applied after ranking, so it can also lift a partner vacancy just below the minimum score.
+const partnerBoost = 5
+
+// BoostPartners adds partnerBoost to partner vacancies, capped at 100.
+func BoostPartners(results []Result) {
+	for i := range results {
+		if results[i].Candidate.Partner {
+			results[i].Score = min(results[i].Score+partnerBoost, 100)
+		}
+	}
 }

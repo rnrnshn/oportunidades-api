@@ -68,10 +68,13 @@ SET match_lease_until = NULL,
 WHERE user_id = sqlc.arg(user_id);
 
 -- ListCatalogueCandidates returns open catalogue jobs in the student's country (or remote), with any existing match state.
+-- partner: published by a cms_partner account (partner vacancies rank first when scores are close).
 -- name: ListCatalogueCandidates :many
 SELECT o.id, o.title, o.entity_name, o.description, o.requirements, o.area, o.location, o.is_remote, o.deadline, o.created_at,
-  cn.code AS country_code, m.status AS match_status, m.item_hash AS match_item_hash, m.profile_version AS match_profile_version
+  cn.code AS country_code, m.status AS match_status, m.item_hash AS match_item_hash, m.profile_version AS match_profile_version,
+  COALESCE(pu.role = 'cms_partner', FALSE)::boolean AS partner
 FROM opportunities o
+LEFT JOIN users pu ON pu.id = o.published_by
 LEFT JOIN country_names cn ON cn.name = o.country
 LEFT JOIN matches m ON m.user_id = sqlc.arg(user_id) AND m.opportunity_id = o.id
 WHERE o.type = 'emprego'
@@ -155,9 +158,11 @@ SELECT m.id, m.score, m.reason, m.status, m.computed_at,
   COALESCE(o.entity_name, v.company, '')::text AS organization,
   COALESCE(o.location, v.location, '')::text AS location,
   COALESCE(o.is_remote, v.is_remote)::boolean AS is_remote,
-  COALESCE(o.deadline, v.deadline) AS deadline
+  COALESCE(o.deadline, v.deadline) AS deadline,
+  COALESCE(pu.role = 'cms_partner', FALSE)::boolean AS partner
 FROM matches m
 LEFT JOIN opportunities o ON o.id = m.opportunity_id AND o.deleted_at IS NULL AND o.is_active AND o.verified
+LEFT JOIN users pu ON pu.id = o.published_by
 LEFT JOIN external_vacancies v ON v.id = m.external_vacancy_id AND v.status = 'active'
 WHERE m.user_id = sqlc.arg(user_id)
   AND m.score >= sqlc.arg(min_score)::int

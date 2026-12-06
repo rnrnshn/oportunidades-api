@@ -82,6 +82,8 @@ type matchItem struct {
 	Location     string     `json:"location"`
 	IsRemote     bool       `json:"is_remote"`
 	Deadline     *time.Time `json:"deadline"`
+	// Partner marks a verified vacancy from a partner ("Verificada · parceiro").
+	Partner bool `json:"partner"`
 }
 
 type matchResponse struct {
@@ -122,7 +124,7 @@ func (h *Handler) List(c *fiber.Ctx) error {
 	}
 	data := make([]matchResponse, len(rows))
 	for i, row := range rows {
-		item := matchItem{Title: row.Title, Organization: row.Organization, Location: row.Location, IsRemote: row.IsRemote, Deadline: timePtr(row.Deadline)}
+		item := matchItem{Title: row.Title, Organization: row.Organization, Location: row.Location, IsRemote: row.IsRemote, Deadline: timePtr(row.Deadline), Partner: row.Partner}
 		if row.OpportunityID.Valid {
 			item.Kind, item.ID, item.Slug = KindOpportunity, uuid.UUID(row.OpportunityID.Bytes).String(), row.OpportunitySlug.String
 		} else {

@@ -173,7 +173,7 @@ func (s *PostgresStore) Candidates(ctx context.Context, claim Claim) ([]Candidat
 			Kind: KindOpportunity, ID: uuid.UUID(row.ID.Bytes), Title: row.Title, Organization: row.EntityName,
 			Description: row.Description, Requirements: row.Requirements.String, Area: row.Area.String,
 			Location: row.Location.String, CountryCode: row.CountryCode.String, Remote: row.IsRemote,
-			Deadline: timePtr(row.Deadline), Seen: row.CreatedAt.Time,
+			Deadline: timePtr(row.Deadline), Seen: row.CreatedAt.Time, Partner: row.Partner,
 			HasMatch: row.MatchStatus.Valid, MatchHash: row.MatchItemHash.String, MatchProfileVersion: row.MatchProfileVersion.Int32,
 		}
 		c.Hash = itemhash.Compute(itemhash.Item{

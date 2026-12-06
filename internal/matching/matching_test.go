@@ -460,3 +460,15 @@ func TestLLMRankerCompanies(t *testing.T) {
 		t.Fatal("no companies must mean no model call")
 	}
 }
+
+func TestBoostPartners(t *testing.T) {
+	results := []Result{
+		{Candidate: Candidate{Partner: true}, Score: 57},
+		{Candidate: Candidate{Partner: true}, Score: 98},
+		{Candidate: Candidate{Kind: KindExternal}, Score: 57},
+	}
+	BoostPartners(results)
+	if results[0].Score != 62 || results[1].Score != 100 || results[2].Score != 57 {
+		t.Fatalf("scores = %d %d %d, want 62 100 57", results[0].Score, results[1].Score, results[2].Score)
+	}
+}

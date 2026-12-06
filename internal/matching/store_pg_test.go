@@ -356,3 +356,59 @@ func TestCompanyMatchesPostgres(t *testing.T) {
 func profileFields(area string) profile.Fields {
 	return profile.Fields{Areas: []string{area}}
 }
+
+// TestPartnerVacanciesPostgres checks that cms_partner vacancies are flagged in candidates and matches.
+func TestPartnerVacanciesPostgres(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := NewPostgresStore(pool)
+	q := queries.New(pool)
+
+	student, partner, admin := uuid.New(), uuid.New(), uuid.New()
+	for id, role := range map[uuid.UUID]string{student: "user", partner: "cms_partner", admin: "admin"} {
+		mustExec(t, pool, `INSERT INTO users (id, email, password_hash, name, role) VALUES ('`+id.String()+`', '`+id.String()+`@t.local', 'x', 'U', '`+role+`')`)
+	}
+	mustExec(t, pool, `INSERT INTO student_profiles (user_id, country_code, profile_version) VALUES ('`+student.String()+`', 'MZ', 1)`)
+	partnerJob, adminJob := uuid.New(), uuid.New()
+	for id, by := range map[uuid.UUID]uuid.UUID{partnerJob: partner, adminJob: admin} {
+		mustExec(t, pool, `INSERT INTO opportunities (id, slug, title, type, entity_name, description, country, is_active, verified, published_by)
+			VALUES ('`+id.String()+`', '`+id.String()+`', 'Contabilista', 'emprego', 'X', 'd', 'Moçambique', TRUE, TRUE, '`+by.String()+`')`)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM matches WHERE user_id = $1`, student)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM opportunities WHERE id = ANY($1)`, []uuid.UUID{partnerJob, adminJob})
+	})
+
+	candidates, err := store.Candidates(ctx, Claim{UserID: student, Profile: profile.Fields{CountryCode: "MZ"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := map[uuid.UUID]bool{}
+	for _, c := range candidates {
+		flags[c.ID] = c.Partner
+	}
+	if !flags[partnerJob] || flags[adminJob] {
+		t.Fatalf("partner flags = %v, want only the cms_partner vacancy", flags)
+	}
+
+	for _, id := range []uuid.UUID{partnerJob, adminJob} {
+		mustExec(t, pool, `INSERT INTO matches (user_id, opportunity_id, score, reason, item_hash, profile_version) VALUES ('`+student.String()+`', '`+id.String()+`', 70, 'r', 'h', 1)`)
+	}
+	rows, err := q.ListUserMatches(ctx, queries.ListUserMatchesParams{UserID: pgUUID(student), MinScore: 60, Statuses: []string{"new"}, RowLimit: 10})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows %d err %v", len(rows), err)
+	}
+	for _, row := range rows {
+		if want := uuid.UUID(row.OpportunityID.Bytes) == partnerJob; row.Partner != want {
+			t.Fatalf("match %v partner = %v, want %v", row.OpportunityID, row.Partner, want)
+		}
+	}
+}

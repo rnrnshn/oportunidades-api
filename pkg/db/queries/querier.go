@@ -130,6 +130,7 @@ type Querier interface {
 	ListCMSOpportunities(ctx context.Context, arg ListCMSOpportunitiesParams) ([]Opportunity, error)
 	ListCMSUniversities(ctx context.Context, arg ListCMSUniversitiesParams) ([]University, error)
 	// ListCatalogueCandidates returns open catalogue jobs in the student's country (or remote), with any existing match state.
+	// partner: published by a cms_partner account (partner vacancies rank first when scores are close).
 	ListCatalogueCandidates(ctx context.Context, arg ListCatalogueCandidatesParams) ([]ListCatalogueCandidatesRow, error)
 	// ListCompanyCandidates returns companies with vacancies first seen since `since` in the student's areas.
 	// It leaves out companies dismissed in the last 90 days and companies already shown through a vacancy match.
