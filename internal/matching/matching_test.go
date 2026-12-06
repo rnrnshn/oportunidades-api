@@ -499,3 +499,27 @@ func TestSearchNowEvents(t *testing.T) {
 		t.Fatalf("failed search events = %v, want only search_started", log.names)
 	}
 }
+
+func TestLLMRankerRunsChunksInParallel(t *testing.T) {
+	var cands []Candidate
+	for i := 0; i < 4*chunkSize; i++ {
+		cands = append(cands, candidate(i, now, nil))
+	}
+	fake := &llmtest.Fake{Handler: func(_ context.Context, req llm.Request) (json.RawMessage, error) {
+		time.Sleep(200 * time.Millisecond)
+		return json.RawMessage(`{"results":[{"id":"v0","score":70,"reason":"ok"}]}`), nil
+	}}
+	start := time.Now()
+	results, err := NewLLMRanker(fake).Rank(context.Background(), profile.Fields{}, cands)
+	if err != nil || len(results) != 4 {
+		t.Fatalf("results %d err %v", len(results), err)
+	}
+	if elapsed := time.Since(start); elapsed > 600*time.Millisecond {
+		t.Fatalf("4 chunks took %v; they must run in parallel", elapsed)
+	}
+	for i, r := range results {
+		if r.Candidate.ID != cands[i*chunkSize].ID {
+			t.Fatalf("result %d is not from chunk %d: order must follow the chunks", i, i)
+		}
+	}
+}

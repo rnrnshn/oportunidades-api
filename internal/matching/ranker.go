@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/rnrnshn/oportunidades-api/internal/profile"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
 )
@@ -66,18 +68,35 @@ type rankInputVacancy struct {
 
 // Rank sends candidates in chunks of 30. Candidates the model leaves out get no result
 // and are ranked again in a later batch.
+// The chunks run in parallel (rankParallel at a time): a student waits on the site, and four
+// sequential calls took about 80 s, leaving no time for the company step.
 func (r *LLMRanker) Rank(ctx context.Context, student profile.Fields, candidates []Candidate) ([]Result, error) {
-	var results []Result
+	var chunks [][]Candidate
 	for start := 0; start < len(candidates); start += chunkSize {
-		chunk := candidates[start:min(start+chunkSize, len(candidates))]
-		chunkResults, err := r.rankChunk(ctx, student, chunk)
-		if err != nil {
-			return nil, err
-		}
+		chunks = append(chunks, candidates[start:min(start+chunkSize, len(candidates))])
+	}
+	perChunk := make([][]Result, len(chunks))
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(rankParallel)
+	for i, chunk := range chunks {
+		group.Go(func() error {
+			chunkResults, err := r.rankChunk(groupCtx, student, chunk)
+			perChunk[i] = chunkResults
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+	var results []Result
+	for _, chunkResults := range perChunk {
 		results = append(results, chunkResults...)
 	}
 	return results, nil
 }
+
+// rankParallel caps concurrent model calls for one search.
+const rankParallel = 4
 
 func (r *LLMRanker) rankChunk(ctx context.Context, student profile.Fields, chunk []Candidate) ([]Result, error) {
 	vacancies := make([]rankInputVacancy, len(chunk))
