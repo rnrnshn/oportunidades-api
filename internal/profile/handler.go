@@ -34,6 +34,7 @@ type profileResponse struct {
 	Fields
 	Settings
 	Consent        consentResponse `json:"consent"`
+	PartnerConsent consentResponse `json:"partner_consent"`
 	ProfileVersion int32           `json:"profile_version"`
 	MatchPending   bool            `json:"match_pending"`
 	LastMatchedAt  *time.Time      `json:"last_matched_at"`
@@ -71,6 +72,12 @@ func toResponse(p Profile, exists bool) fiber.Map {
 			Version:        p.ConsentVersion,
 			At:             p.ConsentAt,
 			CurrentVersion: CurrentConsentVersion,
+		},
+		PartnerConsent: consentResponse{
+			Given:          p.PartnerConsentAt != nil,
+			Version:        p.PartnerConsentVersion,
+			At:             p.PartnerConsentAt,
+			CurrentVersion: CurrentPartnerConsentVersion,
 		},
 		ProfileVersion: p.ProfileVersion,
 		MatchPending:   p.MatchDueAt != nil,
@@ -134,6 +141,36 @@ func (h *Handler) WithdrawConsent(c *fiber.Ctx) error {
 		return apierror.Unauthorized("Token inválido.")
 	}
 	profile, exists, err := h.service.WithdrawConsent(c.UserContext(), user.ID)
+	if err != nil {
+		return handleError(err)
+	}
+	return c.JSON(toResponse(profile, exists))
+}
+
+func (h *Handler) GivePartnerConsent(c *fiber.Ctx) error {
+	user, ok := appauth.CurrentUser(c)
+	if !ok {
+		return apierror.Unauthorized("Token inválido.")
+	}
+	var input struct {
+		Version string `json:"version"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return apierror.Validation("Corpo do pedido inválido.", nil)
+	}
+	profile, err := h.service.GivePartnerConsent(c.UserContext(), user.ID, input.Version)
+	if err != nil {
+		return handleError(err)
+	}
+	return c.JSON(toResponse(profile, true))
+}
+
+func (h *Handler) WithdrawPartnerConsent(c *fiber.Ctx) error {
+	user, ok := appauth.CurrentUser(c)
+	if !ok {
+		return apierror.Unauthorized("Token inválido.")
+	}
+	profile, exists, err := h.service.WithdrawPartnerConsent(c.UserContext(), user.ID)
 	if err != nil {
 		return handleError(err)
 	}

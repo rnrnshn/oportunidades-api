@@ -139,6 +139,8 @@ WITH deleted_users AS (
   DELETE FROM digest_deliveries WHERE user_id IN (SELECT id FROM deleted_users)
 ), s AS (
   DELETE FROM saved_external_vacancies WHERE user_id IN (SELECT id FROM deleted_users)
+), c AS (
+  DELETE FROM company_matches WHERE user_id IN (SELECT id FROM deleted_users)
 )
 DELETE FROM student_profiles WHERE user_id IN (SELECT id FROM deleted_users);
 

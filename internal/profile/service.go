@@ -118,6 +118,27 @@ func (s *Service) WithdrawConsent(ctx context.Context, userID string) (Profile, 
 	return s.repo.WithdrawConsent(ctx, id)
 }
 
+// GivePartnerConsent records the optional partner consent (partners may see, search and contact the profile).
+func (s *Service) GivePartnerConsent(ctx context.Context, userID string, version string) (Profile, error) {
+	id, err := parseUser(userID)
+	if err != nil {
+		return Profile{}, err
+	}
+	if version != CurrentPartnerConsentVersion {
+		return Profile{}, ErrConsentVersion
+	}
+	return s.repo.GivePartnerConsent(ctx, id, version)
+}
+
+// WithdrawPartnerConsent clears the partner consent; recommendations are not affected.
+func (s *Service) WithdrawPartnerConsent(ctx context.Context, userID string) (Profile, bool, error) {
+	id, err := parseUser(userID)
+	if err != nil {
+		return Profile{}, false, err
+	}
+	return s.repo.WithdrawPartnerConsent(ctx, id)
+}
+
 // Delete removes the profile, matches, match notifications and digest rows.
 // Saved items stay because they are the student's own bookmarks.
 func (s *Service) Delete(ctx context.Context, userID string) error {

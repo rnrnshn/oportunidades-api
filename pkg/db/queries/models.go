@@ -72,6 +72,7 @@ type ConsentEvent struct {
 	UserID         pgtype.UUID        `json:"user_id"`
 	Action         string             `json:"action"`
 	ConsentVersion pgtype.Text        `json:"consent_version"`
+	Purpose        string             `json:"purpose"`
 	CreatedAt      pgtype.Timestamptz `json:"created_at"`
 }
 
@@ -286,37 +287,39 @@ type SkippedVacancyUrl struct {
 }
 
 type StudentProfile struct {
-	UserID               pgtype.UUID        `json:"user_id"`
-	Location             pgtype.Text        `json:"location"`
-	CountryCode          pgtype.Text        `json:"country_code"`
-	OpenToRemote         bool               `json:"open_to_remote"`
-	DegreeLevel          pgtype.Text        `json:"degree_level"`
-	Institution          pgtype.Text        `json:"institution"`
-	Course               pgtype.Text        `json:"course"`
-	GraduationYear       pgtype.Int4        `json:"graduation_year"`
-	Areas                []string           `json:"areas"`
-	Skills               []string           `json:"skills"`
-	Languages            []string           `json:"languages"`
-	Experience           []byte             `json:"experience"`
-	Summary              pgtype.Text        `json:"summary"`
-	ConsentAt            pgtype.Timestamptz `json:"consent_at"`
-	ConsentVersion       pgtype.Text        `json:"consent_version"`
-	MatchingEnabled      bool               `json:"matching_enabled"`
-	NotifyEmail          bool               `json:"notify_email"`
-	NotifyEmailEnabledAt pgtype.Timestamptz `json:"notify_email_enabled_at"`
-	ProfileVersion       int32              `json:"profile_version"`
-	MatchDueAt           pgtype.Timestamptz `json:"match_due_at"`
-	MatchRequestSeq      int64              `json:"match_request_seq"`
-	MatchLeaseUntil      pgtype.Timestamptz `json:"match_lease_until"`
-	MatchAttempts        int32              `json:"match_attempts"`
-	MatchLastError       pgtype.Text        `json:"match_last_error"`
-	LastMatchedAt        pgtype.Timestamptz `json:"last_matched_at"`
-	MatchBatchDate       pgtype.Date        `json:"match_batch_date"`
-	MatchBatches         int32              `json:"match_batches"`
-	SearchDate           pgtype.Date        `json:"search_date"`
-	SearchesUsed         int16              `json:"searches_used"`
-	CreatedAt            pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	UserID                pgtype.UUID        `json:"user_id"`
+	Location              pgtype.Text        `json:"location"`
+	CountryCode           pgtype.Text        `json:"country_code"`
+	OpenToRemote          bool               `json:"open_to_remote"`
+	DegreeLevel           pgtype.Text        `json:"degree_level"`
+	Institution           pgtype.Text        `json:"institution"`
+	Course                pgtype.Text        `json:"course"`
+	GraduationYear        pgtype.Int4        `json:"graduation_year"`
+	Areas                 []string           `json:"areas"`
+	Skills                []string           `json:"skills"`
+	Languages             []string           `json:"languages"`
+	Experience            []byte             `json:"experience"`
+	Summary               pgtype.Text        `json:"summary"`
+	ConsentAt             pgtype.Timestamptz `json:"consent_at"`
+	ConsentVersion        pgtype.Text        `json:"consent_version"`
+	MatchingEnabled       bool               `json:"matching_enabled"`
+	NotifyEmail           bool               `json:"notify_email"`
+	NotifyEmailEnabledAt  pgtype.Timestamptz `json:"notify_email_enabled_at"`
+	ProfileVersion        int32              `json:"profile_version"`
+	MatchDueAt            pgtype.Timestamptz `json:"match_due_at"`
+	MatchRequestSeq       int64              `json:"match_request_seq"`
+	MatchLeaseUntil       pgtype.Timestamptz `json:"match_lease_until"`
+	MatchAttempts         int32              `json:"match_attempts"`
+	MatchLastError        pgtype.Text        `json:"match_last_error"`
+	LastMatchedAt         pgtype.Timestamptz `json:"last_matched_at"`
+	MatchBatchDate        pgtype.Date        `json:"match_batch_date"`
+	MatchBatches          int32              `json:"match_batches"`
+	PartnerConsentAt      pgtype.Timestamptz `json:"partner_consent_at"`
+	PartnerConsentVersion pgtype.Text        `json:"partner_consent_version"`
+	SearchDate            pgtype.Date        `json:"search_date"`
+	SearchesUsed          int16              `json:"searches_used"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
 }
 
 type University struct {

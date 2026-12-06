@@ -74,16 +74,30 @@ func TestPostgresRepository(t *testing.T) {
 		t.Fatalf("re-enable after withdrawal: err = %v", err)
 	}
 
+	// Partner consent is separate: giving and withdrawing it leaves the recommendations consent alone.
+	if p, err := service.GivePartnerConsent(ctx, user, CurrentPartnerConsentVersion); err != nil || p.PartnerConsentAt == nil {
+		t.Fatalf("give partner consent: %+v %v", p, err)
+	}
+	if p, _, err := service.WithdrawPartnerConsent(ctx, user); err != nil || p.PartnerConsentAt != nil {
+		t.Fatalf("withdraw partner consent: %+v %v", p, err)
+	}
+	var partnerEvents int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM consent_events WHERE user_id = $1 AND purpose = 'partner_discovery'`, userID).Scan(&partnerEvents)
+	if partnerEvents != 2 {
+		t.Fatalf("partner consent events = %d, want 2", partnerEvents)
+	}
+	mustExec(t, pool, `INSERT INTO company_matches (user_id, company_key, display_name, score, reason, profile_version) VALUES ($1, 'bci', 'BCI', 70, 'r', 1)`, userID)
+
 	if err := service.Delete(ctx, user); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	var profiles, matches, digests int
-	_ = pool.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM student_profiles WHERE user_id = $1), (SELECT COUNT(*) FROM matches WHERE user_id = $1), (SELECT COUNT(*) FROM digest_deliveries WHERE user_id = $1)`, userID).Scan(&profiles, &matches, &digests)
-	if profiles+matches+digests != 0 {
-		t.Fatalf("after delete: profiles %d matches %d digests %d", profiles, matches, digests)
+	var profiles, matches, digests, companies int
+	_ = pool.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM student_profiles WHERE user_id = $1), (SELECT COUNT(*) FROM matches WHERE user_id = $1), (SELECT COUNT(*) FROM digest_deliveries WHERE user_id = $1), (SELECT COUNT(*) FROM company_matches WHERE user_id = $1)`, userID).Scan(&profiles, &matches, &digests, &companies)
+	if profiles+matches+digests+companies != 0 {
+		t.Fatalf("after delete: profiles %d matches %d digests %d companies %d", profiles, matches, digests, companies)
 	}
 	var events []string
-	rows, _ := pool.Query(ctx, `SELECT action FROM consent_events WHERE user_id = $1 ORDER BY created_at, action`, userID)
+	rows, _ := pool.Query(ctx, `SELECT action FROM consent_events WHERE user_id = $1 AND purpose = 'recommendations' ORDER BY created_at, action`, userID)
 	for rows.Next() {
 		var action string
 		_ = rows.Scan(&action)

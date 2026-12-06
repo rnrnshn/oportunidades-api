@@ -81,7 +81,7 @@ func (r *PostgresRepository) GiveConsent(ctx context.Context, userID uuid.UUID, 
 		if err != nil {
 			return err
 		}
-		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "given", ConsentVersion: pgText(version)}); err != nil {
+		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "given", ConsentVersion: pgText(version), Purpose: PurposeRecommendations}); err != nil {
 			return err
 		}
 		saved, err = fromRow(row)
@@ -105,7 +105,7 @@ func (r *PostgresRepository) WithdrawConsent(ctx context.Context, userID uuid.UU
 		if err := q.CancelPendingDigests(ctx, pgUUID(userID)); err != nil {
 			return err
 		}
-		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "withdrawn"}); err != nil {
+		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "withdrawn", Purpose: PurposeRecommendations}); err != nil {
 			return err
 		}
 		saved, err = fromRow(row)
@@ -119,6 +119,7 @@ func (r *PostgresRepository) Delete(ctx context.Context, userID uuid.UUID) error
 	return r.inTx(ctx, func(q *queries.Queries) error {
 		for _, del := range []func(context.Context, pgtype.UUID) error{
 			q.DeleteUserMatches,
+			q.DeleteUserCompanyMatches,
 			q.DeleteUserMatchNotifications,
 			q.DeleteUserDigestDeliveries,
 			q.DeleteStudentProfile,
@@ -127,8 +128,45 @@ func (r *PostgresRepository) Delete(ctx context.Context, userID uuid.UUID) error
 				return err
 			}
 		}
-		return q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: id, Action: "deleted"})
+		return q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: id, Action: "deleted", Purpose: PurposeRecommendations})
 	})
+}
+
+func (r *PostgresRepository) GivePartnerConsent(ctx context.Context, userID uuid.UUID, version string) (Profile, error) {
+	var saved Profile
+	err := r.inTx(ctx, func(q *queries.Queries) error {
+		row, err := q.GivePartnerConsent(ctx, queries.GivePartnerConsentParams{UserID: pgUUID(userID), PartnerConsentVersion: pgText(version)})
+		if err != nil {
+			return err
+		}
+		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "given", ConsentVersion: pgText(version), Purpose: PurposePartnerDiscovery}); err != nil {
+			return err
+		}
+		saved, err = fromRow(row)
+		return err
+	})
+	return saved, err
+}
+
+func (r *PostgresRepository) WithdrawPartnerConsent(ctx context.Context, userID uuid.UUID) (Profile, bool, error) {
+	var saved Profile
+	exists := true
+	err := r.inTx(ctx, func(q *queries.Queries) error {
+		row, err := q.WithdrawPartnerConsent(ctx, pgUUID(userID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			exists = false
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := q.InsertConsentEvent(ctx, queries.InsertConsentEventParams{UserID: pgUUID(userID), Action: "withdrawn", Purpose: PurposePartnerDiscovery}); err != nil {
+			return err
+		}
+		saved, err = fromRow(row)
+		return err
+	})
+	return saved, exists, err
 }
 
 func (r *PostgresRepository) inTx(ctx context.Context, fn func(q *queries.Queries) error) error {
@@ -170,18 +208,20 @@ func fromRow(row queries.StudentProfile) (Profile, error) {
 			Experience:     experience,
 			Summary:        row.Summary.String,
 		},
-		ConsentAt:            timePtr(row.ConsentAt),
-		ConsentVersion:       row.ConsentVersion.String,
-		MatchingEnabled:      row.MatchingEnabled,
-		NotifyEmail:          row.NotifyEmail,
-		NotifyEmailEnabledAt: timePtr(row.NotifyEmailEnabledAt),
-		ProfileVersion:       row.ProfileVersion,
-		MatchDueAt:           timePtr(row.MatchDueAt),
-		MatchRequestSeq:      row.MatchRequestSeq,
-		LastMatchedAt:        timePtr(row.LastMatchedAt),
-		SearchDate:           datePtr(row.SearchDate),
-		SearchesUsed:         int(row.SearchesUsed),
-		UpdatedAt:            timePtr(row.UpdatedAt),
+		ConsentAt:             timePtr(row.ConsentAt),
+		ConsentVersion:        row.ConsentVersion.String,
+		MatchingEnabled:       row.MatchingEnabled,
+		NotifyEmail:           row.NotifyEmail,
+		NotifyEmailEnabledAt:  timePtr(row.NotifyEmailEnabledAt),
+		ProfileVersion:        row.ProfileVersion,
+		MatchDueAt:            timePtr(row.MatchDueAt),
+		MatchRequestSeq:       row.MatchRequestSeq,
+		LastMatchedAt:         timePtr(row.LastMatchedAt),
+		PartnerConsentAt:      timePtr(row.PartnerConsentAt),
+		PartnerConsentVersion: row.PartnerConsentVersion.String,
+		SearchDate:            datePtr(row.SearchDate),
+		SearchesUsed:          int(row.SearchesUsed),
+		UpdatedAt:             timePtr(row.UpdatedAt),
 	}, nil
 }
 

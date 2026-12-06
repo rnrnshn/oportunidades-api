@@ -65,8 +65,27 @@ WHERE user_id = $1
 RETURNING *;
 
 -- name: InsertConsentEvent :exec
-INSERT INTO consent_events (user_id, action, consent_version)
-VALUES ($1, $2, $3);
+INSERT INTO consent_events (user_id, action, consent_version, purpose)
+VALUES ($1, $2, $3, sqlc.arg(purpose)::text);
+
+-- name: GivePartnerConsent :one
+INSERT INTO student_profiles (user_id, partner_consent_at, partner_consent_version)
+VALUES ($1, NOW(), $2)
+ON CONFLICT (user_id) DO UPDATE SET
+  partner_consent_at = NOW(),
+  partner_consent_version = EXCLUDED.partner_consent_version
+RETURNING *;
+
+-- name: WithdrawPartnerConsent :one
+UPDATE student_profiles
+SET partner_consent_at = NULL,
+    partner_consent_version = NULL
+WHERE user_id = $1
+RETURNING *;
+
+-- name: DeleteUserCompanyMatches :exec
+DELETE FROM company_matches
+WHERE user_id = $1;
 
 -- CancelPendingDigests cancels unsent digests and frees their matches for a later digest.
 -- name: CancelPendingDigests :exec

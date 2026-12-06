@@ -81,6 +81,7 @@ type Querier interface {
 	DeleteOldDigestDeliveries(ctx context.Context) (int64, error)
 	DeleteOldWorkerRuns(ctx context.Context) (int64, error)
 	DeleteStudentProfile(ctx context.Context, userID pgtype.UUID) error
+	DeleteUserCompanyMatches(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserDigestDeliveries(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserMatchNotifications(ctx context.Context, userID pgtype.UUID) error
 	DeleteUserMatches(ctx context.Context, userID pgtype.UUID) error
@@ -118,6 +119,7 @@ type Querier interface {
 	GetUserInviteByTokenHash(ctx context.Context, tokenHash string) (UserInvite, error)
 	GetWorkerRunStatus(ctx context.Context, arg GetWorkerRunStatusParams) (string, error)
 	GiveConsent(ctx context.Context, arg GiveConsentParams) (StudentProfile, error)
+	GivePartnerConsent(ctx context.Context, arg GivePartnerConsentParams) (StudentProfile, error)
 	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
 	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
 	InsertDigestDelivery(ctx context.Context, arg InsertDigestDeliveryParams) (int64, error)
@@ -250,6 +252,7 @@ type Querier interface {
 	UpsertStudentProfile(ctx context.Context, arg UpsertStudentProfileParams) (StudentProfile, error)
 	VerifyOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	WithdrawConsent(ctx context.Context, userID pgtype.UUID) (StudentProfile, error)
+	WithdrawPartnerConsent(ctx context.Context, userID pgtype.UUID) (StudentProfile, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -242,6 +242,8 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Delete("/profile", profileHandler.Delete)
 	accountGroup.Post("/profile/consent", profileHandler.GiveConsent)
 	accountGroup.Delete("/profile/consent", profileHandler.WithdrawConsent)
+	accountGroup.Post("/profile/partner-consent", profileHandler.GivePartnerConsent)
+	accountGroup.Delete("/profile/partner-consent", profileHandler.WithdrawPartnerConsent)
 	accountGroup.Post("/profile/cv/parse", appmiddleware.RateLimitBy(5, time.Hour, perUser), appmiddleware.WriteErrors, profileHandler.ParseCV)
 	accountGroup.Get("/matches", matchesHandler.List)
 	accountGroup.Get("/notifications", notificationsHandler.List)

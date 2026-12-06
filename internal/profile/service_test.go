@@ -80,6 +80,29 @@ func (r *memoryRepository) Delete(_ context.Context, userID uuid.UUID) error {
 	return nil
 }
 
+func (r *memoryRepository) GivePartnerConsent(_ context.Context, userID uuid.UUID, version string) (Profile, error) {
+	profile, ok := r.profiles[userID]
+	if !ok {
+		profile = Profile{ProfileVersion: 1}
+	}
+	now := time.Now()
+	profile.PartnerConsentAt, profile.PartnerConsentVersion = &now, version
+	r.profiles[userID] = profile
+	r.events = append(r.events, "partner given")
+	return profile, nil
+}
+
+func (r *memoryRepository) WithdrawPartnerConsent(_ context.Context, userID uuid.UUID) (Profile, bool, error) {
+	profile, ok := r.profiles[userID]
+	if !ok {
+		return Profile{}, false, nil
+	}
+	profile.PartnerConsentAt, profile.PartnerConsentVersion = nil, ""
+	r.profiles[userID] = profile
+	r.events = append(r.events, "partner withdrawn")
+	return profile, true, nil
+}
+
 var fixedNow = time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 
 func newTestService(repo Repository, client llm.Client) *Service {
@@ -349,4 +372,28 @@ func samplePDF(pages int) []byte {
 	}
 	b.WriteString("%%EOF\n")
 	return []byte(b.String())
+}
+
+func TestPartnerConsentIsSeparate(t *testing.T) {
+	repo := newMemoryRepository()
+	service := newTestService(repo, nil)
+	user := uuid.New()
+
+	if _, err := service.GivePartnerConsent(context.Background(), user.String(), "old"); !errors.Is(err, ErrConsentVersion) {
+		t.Fatalf("old partner version: %v", err)
+	}
+	if _, err := service.GiveConsent(context.Background(), user.String(), CurrentConsentVersion); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := service.GivePartnerConsent(context.Background(), user.String(), CurrentPartnerConsentVersion)
+	if err != nil || profile.PartnerConsentAt == nil || !profile.HasConsent() {
+		t.Fatalf("give partner: %+v %v", profile, err)
+	}
+	profile, exists, err := service.WithdrawPartnerConsent(context.Background(), user.String())
+	if err != nil || !exists || profile.PartnerConsentAt != nil || !profile.HasConsent() {
+		t.Fatalf("withdrawing partner consent must keep the recommendations consent: %+v %v", profile, err)
+	}
+	if _, exists, _ := service.WithdrawPartnerConsent(context.Background(), uuid.NewString()); exists {
+		t.Fatal("no profile must report exists=false")
+	}
 }

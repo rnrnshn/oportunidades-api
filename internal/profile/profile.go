@@ -12,6 +12,16 @@ import (
 // the text changes; students must then consent again.
 const CurrentConsentVersion = "2026-12-05.3"
 
+// CurrentPartnerConsentVersion names the optional partner consent text (partners may see, search
+// and contact the profile). Change it when that text changes.
+const CurrentPartnerConsentVersion = "2026-12-06.1"
+
+// Consent purposes recorded in consent_events.
+const (
+	PurposeRecommendations  = "recommendations"
+	PurposePartnerDiscovery = "partner_discovery"
+)
+
 // Field limits shared by the API validation and the CV draft normalization.
 const (
 	maxShortText      = 120
@@ -52,18 +62,21 @@ type Fields struct {
 
 type Profile struct {
 	Fields
-	ConsentAt            *time.Time
-	ConsentVersion       string
-	MatchingEnabled      bool
-	NotifyEmail          bool
-	NotifyEmailEnabledAt *time.Time
-	ProfileVersion       int32
-	MatchDueAt           *time.Time
-	MatchRequestSeq      int64
-	LastMatchedAt        *time.Time
-	SearchDate           *time.Time
-	SearchesUsed         int
-	UpdatedAt            *time.Time
+	ConsentAt      *time.Time
+	ConsentVersion string
+	// Optional partner consent (R8): stored only; no partner feature reads it yet.
+	PartnerConsentAt      *time.Time
+	PartnerConsentVersion string
+	MatchingEnabled       bool
+	NotifyEmail           bool
+	NotifyEmailEnabledAt  *time.Time
+	ProfileVersion        int32
+	MatchDueAt            *time.Time
+	MatchRequestSeq       int64
+	LastMatchedAt         *time.Time
+	SearchDate            *time.Time
+	SearchesUsed          int
+	UpdatedAt             *time.Time
 }
 
 func (p Profile) HasConsent() bool {

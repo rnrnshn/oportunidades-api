@@ -18,4 +18,7 @@ type Repository interface {
 	// WithdrawConsent returns false when the user has no profile.
 	WithdrawConsent(ctx context.Context, userID uuid.UUID) (Profile, bool, error)
 	Delete(ctx context.Context, userID uuid.UUID) error
+	GivePartnerConsent(ctx context.Context, userID uuid.UUID, version string) (Profile, error)
+	// WithdrawPartnerConsent returns false when the user has no profile.
+	WithdrawPartnerConsent(ctx context.Context, userID uuid.UUID) (Profile, bool, error)
 }

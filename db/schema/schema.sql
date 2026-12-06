@@ -333,12 +333,16 @@ CREATE TABLE student_profiles (
   -- Ranking batches run on match_batch_date (Africa/Maputo); at most 3 per day.
   match_batch_date DATE,
   match_batches INTEGER NOT NULL DEFAULT 0,
+  -- Optional, separate consent: partners may see, search and contact this profile (R8). Nothing reads it yet.
+  partner_consent_at TIMESTAMPTZ,
+  partner_consent_version TEXT,
   -- On-site search quota: searches_used counts the searches reserved on search_date (Africa/Maputo).
   search_date DATE,
   searches_used SMALLINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT student_profiles_consent_pair CHECK ((consent_at IS NULL) = (consent_version IS NULL)),
+  CONSTRAINT student_profiles_partner_consent_pair CHECK ((partner_consent_at IS NULL) = (partner_consent_version IS NULL)),
   CONSTRAINT student_profiles_matching_needs_consent CHECK (NOT matching_enabled OR consent_at IS NOT NULL),
   CONSTRAINT student_profiles_email_enabled_at CHECK (NOT notify_email OR notify_email_enabled_at IS NOT NULL)
 );
@@ -350,6 +354,7 @@ CREATE TABLE consent_events (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   action TEXT NOT NULL CHECK (action IN ('given', 'withdrawn', 'deleted')),
   consent_version TEXT,
+  purpose TEXT NOT NULL DEFAULT 'recommendations' CHECK (purpose IN ('recommendations', 'partner_discovery')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
