@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 )
 
 var (
@@ -29,7 +31,11 @@ type Service struct {
 	repo   Repository
 	parser CVParser
 	now    func() time.Time
+	events events.Recorder
 }
+
+// SetEvents makes the service record profile_ready when a save makes the profile ready to search.
+func (s *Service) SetEvents(r events.Recorder) { s.events = r }
 
 func NewService(repo Repository, parser CVParser) *Service {
 	return &Service{repo: repo, parser: parser, now: time.Now}
@@ -53,7 +59,9 @@ func (s *Service) Update(ctx context.Context, userID string, input UpdateInput) 
 		return Profile{}, err
 	}
 	fields := input.Fields.Normalize()
-	return s.repo.Update(ctx, id, func(current Profile, exists bool) (Profile, bool, error) {
+	wasReady := false
+	saved, err := s.repo.Update(ctx, id, func(current Profile, exists bool) (Profile, bool, error) {
+		wasReady, _ = current.Readiness()
 		if input.MatchingEnabled && !current.HasConsent() {
 			return Profile{}, false, ErrConsentRequired
 		}
@@ -95,6 +103,13 @@ func (s *Service) Update(ctx context.Context, userID string, input UpdateInput) 
 		}
 		return next, cancelDigests, nil
 	})
+	if err != nil {
+		return Profile{}, err
+	}
+	if ready, _ := saved.Readiness(); ready && !wasReady {
+		events.Record(s.events, ctx, id, events.ProfileReady, nil)
+	}
+	return saved, nil
 }
 
 func (s *Service) GiveConsent(ctx context.Context, userID string, version string) (Profile, error) {

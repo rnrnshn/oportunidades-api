@@ -6,6 +6,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 	"github.com/rnrnshn/oportunidades-api/internal/worker"
 )
 
@@ -25,6 +26,8 @@ type Config struct {
 	MinScore      int
 	Location      *time.Location
 	Log           zerolog.Logger
+	// Events records search_started and search_completed. Optional.
+	Events events.Recorder
 }
 
 type Service struct {

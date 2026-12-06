@@ -114,6 +114,15 @@ type DigestDelivery struct {
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 }
 
+type Event struct {
+	ID          pgtype.UUID        `json:"id"`
+	UserID      pgtype.UUID        `json:"user_id"`
+	Name        string             `json:"name"`
+	SubjectType pgtype.Text        `json:"subject_type"`
+	SubjectID   pgtype.UUID        `json:"subject_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
 type ExternalVacancy struct {
 	ID                    pgtype.UUID        `json:"id"`
 	SourceKey             string             `json:"source_key"`

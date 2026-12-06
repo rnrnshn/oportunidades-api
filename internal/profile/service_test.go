@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm/llmtest"
 )
@@ -395,5 +396,37 @@ func TestPartnerConsentIsSeparate(t *testing.T) {
 	}
 	if _, exists, _ := service.WithdrawPartnerConsent(context.Background(), uuid.NewString()); exists {
 		t.Fatal("no profile must report exists=false")
+	}
+}
+
+type eventLog struct{ names []string }
+
+func (l *eventLog) Record(_ context.Context, _ uuid.UUID, name string, _ *events.Subject) {
+	l.names = append(l.names, name)
+}
+
+func TestProfileReadyEventOnlyOnTransition(t *testing.T) {
+	log := &eventLog{}
+	service := newTestService(newMemoryRepository(), &llmtest.Fake{})
+	service.SetEvents(log)
+	user := uuid.NewString()
+	if _, err := service.GiveConsent(context.Background(), user, CurrentConsentVersion); err != nil {
+		t.Fatal(err)
+	}
+	input := baseInput() // two skills, no area, no experience: not ready
+	input.MatchingEnabled = true
+	if _, err := service.Update(context.Background(), user, input); err != nil || len(log.names) != 0 {
+		t.Fatalf("incomplete save: err %v events %v", err, log.names)
+	}
+	input.Areas = []string{"Tecnologia e Informática"}
+	input.Skills = []string{"Go", "SQL", "Docker"}
+	input.Experience = []Experience{{Title: "Programador", Organization: "MozTech"}}
+	for i := 0; i < 2; i++ {
+		if _, err := service.Update(context.Background(), user, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(log.names) != 1 || log.names[0] != events.ProfileReady {
+		t.Fatalf("events = %v, want one profile_ready", log.names)
 	}
 }

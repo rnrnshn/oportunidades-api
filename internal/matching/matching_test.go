@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 	"github.com/rnrnshn/oportunidades-api/internal/profile"
 	"github.com/rnrnshn/oportunidades-api/internal/worker"
 	"github.com/rnrnshn/oportunidades-api/pkg/llm"
@@ -470,5 +471,31 @@ func TestBoostPartners(t *testing.T) {
 	BoostPartners(results)
 	if results[0].Score != 62 || results[1].Score != 100 || results[2].Score != 57 {
 		t.Fatalf("scores = %d %d %d, want 62 100 57", results[0].Score, results[1].Score, results[2].Score)
+	}
+}
+
+type searchEvents struct{ names []string }
+
+func (l *searchEvents) Record(_ context.Context, _ uuid.UUID, name string, _ *events.Subject) {
+	l.names = append(l.names, name)
+}
+
+func TestSearchNowEvents(t *testing.T) {
+	log := &searchEvents{}
+	store := &fakeStore{claims: []Claim{readyClaim(), readyClaim()}, candidates: pendingCandidates(3)}
+	service := newTestService(store, fakeRanker{}, true)
+	service.cfg.Events = log
+	if _, err := service.SearchNow(context.Background(), uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(log.names, []string{events.SearchStarted, events.SearchCompleted}) {
+		t.Fatalf("events = %v", log.names)
+	}
+	failing := newTestService(&fakeStore{claims: []Claim{readyClaim()}, candidates: pendingCandidates(3)}, fakeRanker{err: errors.New("down")}, true)
+	log.names = nil
+	failing.cfg.Events = log
+	_, _ = failing.SearchNow(context.Background(), uuid.New())
+	if !slices.Equal(log.names, []string{events.SearchStarted}) {
+		t.Fatalf("failed search events = %v, want only search_started", log.names)
 	}
 }

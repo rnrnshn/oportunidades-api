@@ -47,6 +47,7 @@ type Service struct {
 	emailSender           appemail.Sender
 	appPublicURL          string
 	logger                zerolog.Logger
+	onSignedUp            func(ctx context.Context, userID uuid.UUID)
 }
 
 type Config struct {
@@ -60,6 +61,8 @@ type Config struct {
 	EmailSender           appemail.Sender
 	AppPublicURL          string
 	Logger                *zerolog.Logger
+	// OnSignedUp runs after an account is created (the signed_up event). Optional.
+	OnSignedUp func(ctx context.Context, userID uuid.UUID)
 }
 
 type RegisterInput struct {
@@ -124,6 +127,7 @@ func NewService(repo Repository, config Config) *Service {
 		exposeDebugTokens:     config.ExposeDebugTokens,
 		emailSender:           config.EmailSender,
 		appPublicURL:          config.AppPublicURL,
+		onSignedUp:            config.OnSignedUp,
 	}
 }
 
@@ -151,6 +155,9 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (*AuthResul
 
 	if err := s.startEmailVerification(ctx, user); err != nil {
 		s.logger.Warn().Err(err).Msg("signup verification email not sent")
+	}
+	if s.onSignedUp != nil {
+		s.onSignedUp(ctx, uuid.UUID(user.ID.Bytes))
 	}
 
 	return s.issueTokens(ctx, user)

@@ -6,18 +6,35 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 
 	appauth "github.com/rnrnshn/oportunidades-api/internal/auth"
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 	"github.com/rnrnshn/oportunidades-api/pkg/apierror"
 	"github.com/rnrnshn/oportunidades-api/pkg/validation"
 )
 
 type Handler struct {
 	service *Service
+	events  events.Recorder
 }
 
 func NewHandler(service *Service) *Handler {
 	return &Handler{service: service}
+}
+
+// SetEvents makes the handler record result_saved when an item is saved.
+func (h *Handler) SetEvents(r events.Recorder) { h.events = r }
+
+func (h *Handler) recordSaved(c *fiber.Ctx, userID, subjectType, subjectID string) {
+	user, err := uuid.Parse(userID)
+	if err != nil {
+		return
+	}
+	// Opportunities can be saved by slug; only ids are recorded.
+	if id, err := uuid.Parse(subjectID); err == nil {
+		events.Record(h.events, c.UserContext(), user, events.ResultSaved, &events.Subject{Type: subjectType, ID: id})
+	}
 }
 
 func (h *Handler) List(c *fiber.Ctx) error {
@@ -60,6 +77,7 @@ func (h *Handler) Save(c *fiber.Ctx) error {
 	if err := h.service.Save(c.UserContext(), user.ID, strings.TrimSpace(c.Params("opportunityId"))); err != nil {
 		return handleError(err)
 	}
+	h.recordSaved(c, user.ID, events.SubjectOpportunity, strings.TrimSpace(c.Params("opportunityId")))
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -82,6 +100,7 @@ func (h *Handler) SaveExternal(c *fiber.Ctx) error {
 	if err := h.service.SaveExternal(c.UserContext(), user.ID, strings.TrimSpace(c.Params("vacancyId"))); err != nil {
 		return handleExternalError(err)
 	}
+	h.recordSaved(c, user.ID, events.SubjectExternal, strings.TrimSpace(c.Params("vacancyId")))
 	return c.SendStatus(fiber.StatusNoContent)
 }
 

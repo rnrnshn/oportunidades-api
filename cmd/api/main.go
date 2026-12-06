@@ -12,6 +12,7 @@ import (
 	_ "time/tzdata" // the distroless image has no zoneinfo; Africa/Maputo must be embedded.
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
 
@@ -23,6 +24,7 @@ import (
 	appcms "github.com/rnrnshn/oportunidades-api/internal/cms"
 	appdigest "github.com/rnrnshn/oportunidades-api/internal/digest"
 	appdiscovery "github.com/rnrnshn/oportunidades-api/internal/discovery"
+	appevents "github.com/rnrnshn/oportunidades-api/internal/events"
 	appmatching "github.com/rnrnshn/oportunidades-api/internal/matching"
 	appmentorship "github.com/rnrnshn/oportunidades-api/internal/mentorship"
 	appnotifications "github.com/rnrnshn/oportunidades-api/internal/notifications"
@@ -142,6 +144,8 @@ func getEnv(key string, fallback string) string {
 const cvParsePath = "/v1/account/profile/cv/parse"
 
 func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
+	// First-party product events (no third-party analytics); see docs/plans/cv-job-search.md, R9.
+	eventRecorder := appevents.NewPostgresRecorder(queries.New(pool), log)
 	authRepository := appauth.NewPostgresRepository(pool)
 	var emailSender appemail.Sender
 	if resendAPIKey := getEnv("RESEND_API_KEY", ""); resendAPIKey != "" {
@@ -158,6 +162,9 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 		EmailSender:           emailSender,
 		AppPublicURL:          getEnv("APP_PUBLIC_URL", "http://localhost:3000"),
 		Logger:                &log,
+		OnSignedUp: func(ctx context.Context, userID uuid.UUID) {
+			eventRecorder.Record(ctx, userID, appevents.SignedUp, nil)
+		},
 	})
 	authHandler := appauth.NewHandler(authService)
 	accountRepository := appaccount.NewPostgresRepository(pool)
@@ -185,6 +192,7 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	reportsService := appreports.NewService(reportsRepository)
 	reportsHandler := appreports.NewHandler(reportsService)
 	savedHandler := appsaved.NewHandler(appsaved.NewService(appsaved.NewPostgresRepository(pool)))
+	savedHandler.SetEvents(eventRecorder)
 	storageClient := appstorage.NewSupabaseClient(getEnv("SUPABASE_URL", ""), getEnv("SUPABASE_STORAGE_BUCKET", ""), getEnv("SUPABASE_SERVICE_ROLE_KEY", ""))
 	uploadsService := appuploads.NewService(storageClient)
 	uploadsHandler := appuploads.NewHandler(uploadsService)
@@ -201,10 +209,13 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	notificationsHandler := appnotifications.NewHandler(queries.New(pool))
 	unsubscribeHandler := appdigest.NewUnsubscribeHandler(appdigest.NewPostgresUnsubscriber(pool), getEnv("JWT_SECRET", "change-me"), getEnv("APP_PUBLIC_URL", "http://localhost:3000"))
 	matchingService := appmatching.NewService(appmatching.NewPostgresStore(pool), appmatching.NewLLMRanker(llmClient), appmatching.Config{
-		LLMConfigured: llmConfigured, MinScore: getEnvAsInt("MATCH_MIN_SCORE", 60), Location: maputo, Log: log,
+		LLMConfigured: llmConfigured, MinScore: getEnvAsInt("MATCH_MIN_SCORE", 60), Location: maputo, Log: log, Events: eventRecorder,
 	})
 	matchesHandler := appmatching.NewHandler(queries.New(pool), getEnvAsInt("MATCH_MIN_SCORE", 60), matchingService)
-	profileHandler := appprofile.NewHandler(appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llmClient)))
+	profileService := appprofile.NewService(appprofile.NewPostgresRepository(pool), appprofile.NewLLMParser(llmClient))
+	profileService.SetEvents(eventRecorder)
+	profileHandler := appprofile.NewHandler(profileService)
+	eventsHandler := appevents.NewHandler(eventRecorder, queries.New(pool))
 	perUser := func(c *fiber.Ctx) string {
 		if user, ok := appauth.CurrentUser(c); ok {
 			return user.ID
@@ -252,6 +263,7 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	accountGroup.Post("/notifications/:id/read", notificationsHandler.MarkRead)
 	accountGroup.Patch("/matches/:id", matchesHandler.UpdateStatus)
 	accountGroup.Patch("/company-matches/:id", matchesHandler.UpdateCompanyStatus)
+	accountGroup.Post("/events", appmiddleware.RateLimitBy(60, time.Minute, perUser), appmiddleware.WriteErrors, eventsHandler.Track)
 	// The search cooldown lives in the matching service, so a profile change can bypass it.
 	accountGroup.Post("/matches/refresh", matchesHandler.Refresh)
 
@@ -299,6 +311,7 @@ func registerRoutes(app *fiber.App, pool *pgxpool.Pool, log zerolog.Logger) {
 	adminGroup.Post("/users/:id/unsuspend", adminHandler.UnsuspendUser)
 	adminGroup.Get("/invites", adminHandler.ListInvites)
 	adminGroup.Get("/job-sources", discoveryHandler.ListSources)
+	adminGroup.Get("/metrics", eventsHandler.Metrics)
 	adminGroup.Post("/job-sources/:key/terms-review", discoveryHandler.RecordTermsReview)
 	adminGroup.Post("/job-sources/:key/activate", discoveryHandler.Activate)
 	adminGroup.Post("/job-sources/:key/deactivate", discoveryHandler.Deactivate)

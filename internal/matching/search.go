@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/rnrnshn/oportunidades-api/internal/events"
 	"github.com/rnrnshn/oportunidades-api/internal/profile"
 )
 
@@ -74,6 +75,7 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 		release(false)
 		return SearchResult{}, &LimitError{NextAt: profile.NextSearchDay(now)}
 	}
+	events.Record(s.cfg.Events, ctx, userID, events.SearchStarted, nil)
 	// fail gives the search back: the student got no answer through no fault of theirs.
 	fail := func(err error) (SearchResult, error) {
 		release(false)
@@ -132,6 +134,7 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 	}
 	switch outcome {
 	case OutcomeWritten:
+		events.Record(s.cfg.Events, ctx, userID, events.SearchCompleted, nil)
 		companies := s.searchCompanies(ctx, claim, now)
 		s.cfg.Log.Info().Str("user_id", userID.String()).Int("ranked", len(results)).Int("left", len(remaining)).Int("companies", companies).Msg("on-site search done")
 		return SearchResult{Ranked: len(results), Pending: len(remaining), Companies: companies}, nil

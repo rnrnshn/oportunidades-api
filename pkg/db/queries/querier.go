@@ -123,6 +123,7 @@ type Querier interface {
 	HideExternalVacancy(ctx context.Context, id pgtype.UUID) (ExternalVacancy, error)
 	InsertConsentEvent(ctx context.Context, arg InsertConsentEventParams) error
 	InsertDigestDelivery(ctx context.Context, arg InsertDigestDeliveryParams) (int64, error)
+	InsertEvent(ctx context.Context, arg InsertEventParams) error
 	IsActiveExternalVacancy(ctx context.Context, id pgtype.UUID) (bool, error)
 	IsPublishedOpportunity(ctx context.Context, id pgtype.UUID) (bool, error)
 	ListArticles(ctx context.Context, arg ListArticlesParams) ([]Article, error)
@@ -183,6 +184,12 @@ type Querier interface {
 	MarkInAppNotified(ctx context.Context, arg MarkInAppNotifiedParams) (int64, error)
 	MarkNotificationRead(ctx context.Context, arg MarkNotificationReadParams) (int64, error)
 	MarkUserEmailVerified(ctx context.Context, id pgtype.UUID) (User, error)
+	// MetricsPerDay counts events per Africa/Maputo day since `since`.
+	MetricsPerDay(ctx context.Context, since pgtype.Timestamptz) ([]MetricsPerDayRow, error)
+	// MetricsTopVacancies ranks vacancies by opens and apply clicks since `since`.
+	MetricsTopVacancies(ctx context.Context, arg MetricsTopVacanciesParams) ([]MetricsTopVacanciesRow, error)
+	// MetricsTotals counts events and distinct accounts per name since `since`.
+	MetricsTotals(ctx context.Context, since pgtype.Timestamptz) ([]MetricsTotalsRow, error)
 	PendingUserInviteExists(ctx context.Context, lower string) (bool, error)
 	PublishArticle(ctx context.Context, id pgtype.UUID) (Article, error)
 	// Cleanup (loop D): student-matching data of soft-deleted users, and old digest and run rows.
