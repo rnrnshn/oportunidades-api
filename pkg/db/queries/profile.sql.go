@@ -73,7 +73,7 @@ func (q *Queries) DeleteUserMatches(ctx context.Context, userID pgtype.UUID) err
 }
 
 const getStudentProfile = `-- name: GetStudentProfile :one
-SELECT user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, created_at, updated_at
+SELECT user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, search_date, searches_used, created_at, updated_at
 FROM student_profiles
 WHERE user_id = $1
 `
@@ -109,6 +109,8 @@ func (q *Queries) GetStudentProfile(ctx context.Context, userID pgtype.UUID) (St
 		&i.LastMatchedAt,
 		&i.MatchBatchDate,
 		&i.MatchBatches,
+		&i.SearchDate,
+		&i.SearchesUsed,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -116,7 +118,7 @@ func (q *Queries) GetStudentProfile(ctx context.Context, userID pgtype.UUID) (St
 }
 
 const getStudentProfileForUpdate = `-- name: GetStudentProfileForUpdate :one
-SELECT user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, created_at, updated_at
+SELECT user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, search_date, searches_used, created_at, updated_at
 FROM student_profiles
 WHERE user_id = $1
 FOR UPDATE
@@ -153,6 +155,8 @@ func (q *Queries) GetStudentProfileForUpdate(ctx context.Context, userID pgtype.
 		&i.LastMatchedAt,
 		&i.MatchBatchDate,
 		&i.MatchBatches,
+		&i.SearchDate,
+		&i.SearchesUsed,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -165,7 +169,7 @@ VALUES ($1, NOW(), $2)
 ON CONFLICT (user_id) DO UPDATE SET
   consent_at = NOW(),
   consent_version = EXCLUDED.consent_version
-RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, created_at, updated_at
+RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, search_date, searches_used, created_at, updated_at
 `
 
 type GiveConsentParams struct {
@@ -204,6 +208,8 @@ func (q *Queries) GiveConsent(ctx context.Context, arg GiveConsentParams) (Stude
 		&i.LastMatchedAt,
 		&i.MatchBatchDate,
 		&i.MatchBatches,
+		&i.SearchDate,
+		&i.SearchesUsed,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -259,7 +265,7 @@ ON CONFLICT (user_id) DO UPDATE SET
   profile_version = EXCLUDED.profile_version,
   match_due_at = EXCLUDED.match_due_at,
   match_request_seq = EXCLUDED.match_request_seq
-RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, created_at, updated_at
+RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, search_date, searches_used, created_at, updated_at
 `
 
 type UpsertStudentProfileParams struct {
@@ -341,6 +347,8 @@ func (q *Queries) UpsertStudentProfile(ctx context.Context, arg UpsertStudentPro
 		&i.LastMatchedAt,
 		&i.MatchBatchDate,
 		&i.MatchBatches,
+		&i.SearchDate,
+		&i.SearchesUsed,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -355,7 +363,7 @@ SET consent_at = NULL,
     match_due_at = NULL,
     match_request_seq = match_request_seq + 1
 WHERE user_id = $1
-RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, created_at, updated_at
+RETURNING user_id, location, country_code, open_to_remote, degree_level, institution, course, graduation_year, areas, skills, languages, experience, summary, consent_at, consent_version, matching_enabled, notify_email, notify_email_enabled_at, profile_version, match_due_at, match_request_seq, match_lease_until, match_attempts, match_last_error, last_matched_at, match_batch_date, match_batches, search_date, searches_used, created_at, updated_at
 `
 
 func (q *Queries) WithdrawConsent(ctx context.Context, userID pgtype.UUID) (StudentProfile, error) {
@@ -389,6 +397,8 @@ func (q *Queries) WithdrawConsent(ctx context.Context, userID pgtype.UUID) (Stud
 		&i.LastMatchedAt,
 		&i.MatchBatchDate,
 		&i.MatchBatches,
+		&i.SearchDate,
+		&i.SearchesUsed,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

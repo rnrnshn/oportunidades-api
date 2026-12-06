@@ -72,7 +72,8 @@ func TestPostgresStore(t *testing.T) {
 			beforeWrite()
 		}
 		day := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
-		outcome, err := store.Write(ctx, WriteInput{Claim: claim, Results: results, MinScore: 60, BatchDate: day, DayStart: day})
+		// InAppNotify covers the notice path; on-site searches pass false (no notices in release 1).
+		outcome, err := store.Write(ctx, WriteInput{Claim: claim, Results: results, MinScore: 60, BatchDate: day, DayStart: day, InAppNotify: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,5 +170,67 @@ func mustExec(t *testing.T, pool *pgxpool.Pool, sql string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), sql); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestReserveSearchConcurrent checks the quota holds under parallel requests. Needs TEST_DATABASE_URL.
+func TestReserveSearchConcurrent(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := db.Connect(ctx, databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := NewPostgresStore(pool)
+	userID := uuid.New()
+	mustExec(t, pool, `INSERT INTO users (id, email, password_hash, name) VALUES ('`+userID.String()+`', '`+userID.String()+`@t.local', 'x', 'Quota')`)
+	mustExec(t, pool, `INSERT INTO student_profiles (user_id) VALUES ('`+userID.String()+`')`)
+	day := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+
+	var mu sync.Mutex
+	granted := 0
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, err := store.ReserveSearch(ctx, userID, day)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if ok {
+				mu.Lock()
+				granted++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if granted != 3 {
+		t.Fatalf("granted %d of 10 parallel reservations, want 3", granted)
+	}
+	if err := store.RefundSearch(ctx, userID, day); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := store.ReserveSearch(ctx, userID, day); !ok {
+		t.Fatal("a refunded search must be available again")
+	}
+	if ok, _ := store.ReserveSearch(ctx, userID, day); ok {
+		t.Fatal("quota must be full again after using the refunded search")
+	}
+	if ok, _ := store.ReserveSearch(ctx, userID, day.AddDate(0, 0, 1)); !ok {
+		t.Fatal("a new day must reset the quota")
+	}
+	if err := store.RefundSearch(ctx, userID, day); err != nil { // yesterday: must not change today's count
+		t.Fatal(err)
+	}
+	var used int16
+	if err := pool.QueryRow(ctx, `SELECT searches_used FROM student_profiles WHERE user_id = $1`, userID).Scan(&used); err != nil || used != 1 {
+		t.Fatalf("used = %d (%v), want 1: a refund for an old day must not touch today", used, err)
 	}
 }

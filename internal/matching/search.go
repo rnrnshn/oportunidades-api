@@ -6,10 +6,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-)
 
-// SearchCooldown is how long a student waits between searches unless their profile changed.
-const SearchCooldown = 6 * time.Hour
+	"github.com/rnrnshn/oportunidades-api/internal/profile"
+)
 
 // searchBatches caps one on-site search at two batches (up to 120 jobs, four model calls).
 const searchBatches = 2
@@ -21,19 +20,27 @@ var (
 	ErrProfileChanged = errors.New("matching: profile changed during the search")
 )
 
-// TooSoonError means the cooldown has not passed; NextAt is when a new search is allowed.
-type TooSoonError struct{ NextAt time.Time }
+// LimitError means today's searches are used (profile.SearchesPerDay); NextAt is the next Maputo midnight.
+type LimitError struct{ NextAt time.Time }
 
-func (e *TooSoonError) Error() string { return "matching: search allowed again at " + e.NextAt.Format(time.RFC3339) }
+func (e *LimitError) Error() string {
+	return "matching: search limit reached until " + e.NextAt.Format(time.RFC3339)
+}
+
+// IncompleteError means the profile is not ready to search; Missing names what blocks it.
+type IncompleteError struct{ Missing []string }
+
+func (e *IncompleteError) Error() string { return "matching: profile not ready to search" }
 
 type SearchResult struct {
 	Ranked  int `json:"ranked"`
 	Pending int `json:"pending"`
 }
 
-// SearchNow runs a search for one student while they wait on the site. It is allowed
-// on the first search, after a profile change (match_due_at set by the profile API),
-// or once SearchCooldown has passed since the last search.
+// SearchNow runs a search for one student while they wait on the site. The profile must be
+// ready (profile.Readiness), and each search takes one of the day's profile.SearchesPerDay
+// before any model call. A search that fails on our side is given back; a completed search
+// counts even when it finds nothing new.
 func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult, error) {
 	if !s.cfg.LLMConfigured {
 		return SearchResult{}, ErrUnavailable
@@ -50,18 +57,33 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 		release(true)
 		return SearchResult{}, ErrNotEligible
 	}
+	if ready, missing := profile.Readiness(claim.ConsentVersion, true, true, claim.Profile); !ready {
+		release(false)
+		return SearchResult{}, &IncompleteError{Missing: missing}
+	}
 	now := s.now()
-	if claim.DueAt == nil && claim.LastMatchedAt != nil {
-		if next := claim.LastMatchedAt.Add(SearchCooldown); now.Before(next) {
-			release(false)
-			return SearchResult{}, &TooSoonError{NextAt: next}
+	day := profile.SearchDay(now)
+	reserved, err := s.store.ReserveSearch(ctx, userID, day)
+	if err != nil {
+		release(false)
+		return SearchResult{}, err
+	}
+	if !reserved {
+		release(false)
+		return SearchResult{}, &LimitError{NextAt: profile.NextSearchDay(now)}
+	}
+	// fail gives the search back: the student got no answer through no fault of theirs.
+	fail := func(err error) (SearchResult, error) {
+		release(false)
+		if refundErr := s.store.RefundSearch(context.WithoutCancel(ctx), userID, day); refundErr != nil {
+			s.cfg.Log.Error().Err(refundErr).Str("user_id", userID.String()).Msg("search refund failed")
 		}
+		return SearchResult{}, err
 	}
 
 	candidates, err := s.store.Candidates(ctx, claim)
 	if err != nil {
-		release(false)
-		return SearchResult{}, err
+		return fail(err)
 	}
 	var pending []Candidate
 	for _, c := range candidates {
@@ -91,8 +113,7 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 	if len(selected) > 0 {
 		results, err = s.ranker.Rank(ctx, claim.Profile, selected)
 		if err != nil {
-			release(false)
-			return SearchResult{}, err
+			return fail(err)
 		}
 	}
 
@@ -104,16 +125,15 @@ func (s *Service) SearchNow(ctx context.Context, userID uuid.UUID) (SearchResult
 		InAppNotify: false,
 	})
 	if err != nil {
-		release(false)
-		return SearchResult{}, err
+		return fail(err)
 	}
 	switch outcome {
 	case OutcomeWritten:
 		s.cfg.Log.Info().Str("user_id", userID.String()).Int("ranked", len(results)).Int("left", len(remaining)).Msg("on-site search done")
 		return SearchResult{Ranked: len(results), Pending: len(remaining)}, nil
 	case OutcomeStale:
-		return SearchResult{}, ErrProfileChanged
+		return fail(ErrProfileChanged)
 	default:
-		return SearchResult{}, ErrNotEligible
+		return fail(ErrNotEligible)
 	}
 }

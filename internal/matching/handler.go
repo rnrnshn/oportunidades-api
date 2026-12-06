@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	appauth "github.com/rnrnshn/oportunidades-api/internal/auth"
+	"github.com/rnrnshn/oportunidades-api/internal/profile"
 	"github.com/rnrnshn/oportunidades-api/pkg/apierror"
 	"github.com/rnrnshn/oportunidades-api/pkg/db/queries"
 	"github.com/rnrnshn/oportunidades-api/pkg/validation"
@@ -136,8 +137,8 @@ func (h *Handler) UpdateStatus(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": fiber.Map{"id": uuid.UUID(row.ID.Bytes).String(), "status": row.Status}})
 }
 
-// Refresh runs a search while the student waits: on the first visit, after a profile change,
-// or once SearchCooldown has passed.
+// Refresh runs a search while the student waits. The profile must be ready, and each account
+// has profile.SearchesPerDay searches per Africa/Maputo day.
 func (h *Handler) Refresh(c *fiber.Ctx) error {
 	user, err := currentUser(c)
 	if err != nil {
@@ -146,12 +147,15 @@ func (h *Handler) Refresh(c *fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.UserContext(), 90*time.Second)
 	defer cancel()
 	result, err := h.search.SearchNow(ctx, uuid.UUID(user.Bytes))
-	var tooSoon *TooSoonError
+	var limit *LimitError
+	var incomplete *IncompleteError
 	switch {
 	case err == nil:
 		return c.JSON(fiber.Map{"data": result})
-	case errors.As(err, &tooSoon):
-		return apierror.New(fiber.StatusTooManyRequests, "SEARCH_TOO_SOON", "Já fizeste uma pesquisa recentemente. Podes pesquisar de novo mais tarde ou depois de actualizares o perfil.", map[string]any{"next_allowed_at": tooSoon.NextAt})
+	case errors.As(err, &limit):
+		return apierror.New(fiber.StatusTooManyRequests, "SEARCH_LIMIT", "Já usaste as 3 pesquisas de hoje. Podes pesquisar de novo amanhã.", map[string]any{"next_allowed_at": limit.NextAt, "used": profile.SearchesPerDay})
+	case errors.As(err, &incomplete):
+		return apierror.New(fiber.StatusConflict, "PROFILE_INCOMPLETE", "Completa o teu perfil para procurares vagas.", map[string]any{"missing": incomplete.Missing})
 	case errors.Is(err, ErrNotEligible):
 		return apierror.New(fiber.StatusForbidden, "CONSENT_REQUIRED", "Activa as recomendações no teu perfil primeiro.", nil)
 	case errors.Is(err, ErrSearchRunning):

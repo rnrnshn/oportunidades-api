@@ -185,6 +185,8 @@ type Querier interface {
 	// RecordJobSourceTermsReview creates the row on first use; sources are defined in code.
 	RecordJobSourceTermsReview(ctx context.Context, arg RecordJobSourceTermsReviewParams) (JobSource, error)
 	RecordSkippedVacancyURL(ctx context.Context, arg RecordSkippedVacancyURLParams) error
+	// RefundSearch gives back a search that failed on our side, on the same day only.
+	RefundSearch(ctx context.Context, arg RefundSearchParams) error
 	RejectOpportunity(ctx context.Context, id pgtype.UUID) (Opportunity, error)
 	// ReleaseStudent drops the lease without results. clear_due also clears match_due_at when no newer request arrived.
 	ReleaseStudent(ctx context.Context, arg ReleaseStudentParams) error
@@ -194,6 +196,8 @@ type Querier interface {
 	ReportUniversityExists(ctx context.Context, id pgtype.UUID) (bool, error)
 	// RequestMatchRefresh queues an eligible student now.
 	RequestMatchRefresh(ctx context.Context, userID pgtype.UUID) (int64, error)
+	// ReserveSearch takes one of the day's searches before any model call. No row means the quota is used.
+	ReserveSearch(ctx context.Context, arg ReserveSearchParams) (int16, error)
 	RevokeAllRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
 	RevokeRefreshToken(ctx context.Context, id pgtype.UUID) error
 	RevokeUserInvite(ctx context.Context, id pgtype.UUID) (UserInvite, error)

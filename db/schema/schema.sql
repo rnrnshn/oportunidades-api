@@ -333,6 +333,9 @@ CREATE TABLE student_profiles (
   -- Ranking batches run on match_batch_date (Africa/Maputo); at most 3 per day.
   match_batch_date DATE,
   match_batches INTEGER NOT NULL DEFAULT 0,
+  -- On-site search quota: searches_used counts the searches reserved on search_date (Africa/Maputo).
+  search_date DATE,
+  searches_used SMALLINT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT student_profiles_consent_pair CHECK ((consent_at IS NULL) = (consent_version IS NULL)),

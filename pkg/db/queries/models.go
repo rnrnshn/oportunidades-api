@@ -296,6 +296,8 @@ type StudentProfile struct {
 	LastMatchedAt        pgtype.Timestamptz `json:"last_matched_at"`
 	MatchBatchDate       pgtype.Date        `json:"match_batch_date"`
 	MatchBatches         int32              `json:"match_batches"`
+	SearchDate           pgtype.Date        `json:"search_date"`
+	SearchesUsed         int16              `json:"searches_used"`
 	CreatedAt            pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
 }

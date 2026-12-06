@@ -179,8 +179,18 @@ func fromRow(row queries.StudentProfile) (Profile, error) {
 		MatchDueAt:           timePtr(row.MatchDueAt),
 		MatchRequestSeq:      row.MatchRequestSeq,
 		LastMatchedAt:        timePtr(row.LastMatchedAt),
+		SearchDate:           datePtr(row.SearchDate),
+		SearchesUsed:         int(row.SearchesUsed),
 		UpdatedAt:            timePtr(row.UpdatedAt),
 	}, nil
+}
+
+func datePtr(value pgtype.Date) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	t := value.Time
+	return &t
 }
 
 func toUpsertParams(userID uuid.UUID, p Profile) (queries.UpsertStudentProfileParams, error) {

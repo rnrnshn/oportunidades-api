@@ -30,7 +30,7 @@ WHERE sp.user_id = next.user_id
   AND u.id = sp.user_id
 RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
   sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
-  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.consent_at, sp.consent_version, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
   sp.match_batch_date, sp.match_batches, u.deleted_at, u.suspended_at;
 
 -- name: LockStudentForWrite :one
@@ -205,5 +205,22 @@ WHERE sp.user_id = sqlc.arg(user_id)
   AND (sp.match_lease_until IS NULL OR sp.match_lease_until < NOW())
 RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
   sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
-  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.consent_at, sp.consent_version, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
   sp.match_batch_date, sp.match_batches, sp.match_due_at, sp.last_matched_at, u.deleted_at, u.suspended_at;
+
+-- ReserveSearch takes one of the day's searches before any model call. No row means the quota is used.
+-- name: ReserveSearch :one
+UPDATE student_profiles
+SET searches_used = CASE WHEN search_date = sqlc.arg(today)::date THEN searches_used + 1 ELSE 1 END,
+    search_date = sqlc.arg(today)::date
+WHERE user_id = sqlc.arg(user_id)
+  AND (search_date IS DISTINCT FROM sqlc.arg(today)::date OR searches_used < sqlc.arg(daily_limit)::smallint)
+RETURNING searches_used;
+
+-- RefundSearch gives back a search that failed on our side, on the same day only.
+-- name: RefundSearch :exec
+UPDATE student_profiles
+SET searches_used = searches_used - 1
+WHERE user_id = sqlc.arg(user_id)
+  AND search_date = sqlc.arg(today)::date
+  AND searches_used > 0;

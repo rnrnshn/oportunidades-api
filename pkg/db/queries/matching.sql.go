@@ -28,7 +28,7 @@ WHERE sp.user_id = next.user_id
   AND u.id = sp.user_id
 RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
   sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
-  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.consent_at, sp.consent_version, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
   sp.match_batch_date, sp.match_batches, u.deleted_at, u.suspended_at
 `
 
@@ -47,6 +47,7 @@ type ClaimDueStudentRow struct {
 	Experience      []byte             `json:"experience"`
 	Summary         pgtype.Text        `json:"summary"`
 	ConsentAt       pgtype.Timestamptz `json:"consent_at"`
+	ConsentVersion  pgtype.Text        `json:"consent_version"`
 	MatchingEnabled bool               `json:"matching_enabled"`
 	ProfileVersion  int32              `json:"profile_version"`
 	MatchRequestSeq int64              `json:"match_request_seq"`
@@ -76,6 +77,7 @@ func (q *Queries) ClaimDueStudent(ctx context.Context) (ClaimDueStudentRow, erro
 		&i.Experience,
 		&i.Summary,
 		&i.ConsentAt,
+		&i.ConsentVersion,
 		&i.MatchingEnabled,
 		&i.ProfileVersion,
 		&i.MatchRequestSeq,
@@ -97,7 +99,7 @@ WHERE sp.user_id = $1
   AND (sp.match_lease_until IS NULL OR sp.match_lease_until < NOW())
 RETURNING sp.user_id, sp.location, sp.country_code, sp.open_to_remote, sp.degree_level, sp.institution, sp.course,
   sp.graduation_year, sp.areas, sp.skills, sp.languages, sp.experience, sp.summary,
-  sp.consent_at, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
+  sp.consent_at, sp.consent_version, sp.matching_enabled, sp.profile_version, sp.match_request_seq, sp.match_attempts,
   sp.match_batch_date, sp.match_batches, sp.match_due_at, sp.last_matched_at, u.deleted_at, u.suspended_at
 `
 
@@ -116,6 +118,7 @@ type ClaimStudentRow struct {
 	Experience      []byte             `json:"experience"`
 	Summary         pgtype.Text        `json:"summary"`
 	ConsentAt       pgtype.Timestamptz `json:"consent_at"`
+	ConsentVersion  pgtype.Text        `json:"consent_version"`
 	MatchingEnabled bool               `json:"matching_enabled"`
 	ProfileVersion  int32              `json:"profile_version"`
 	MatchRequestSeq int64              `json:"match_request_seq"`
@@ -148,6 +151,7 @@ func (q *Queries) ClaimStudent(ctx context.Context, userID pgtype.UUID) (ClaimSt
 		&i.Experience,
 		&i.Summary,
 		&i.ConsentAt,
+		&i.ConsentVersion,
 		&i.MatchingEnabled,
 		&i.ProfileVersion,
 		&i.MatchRequestSeq,
@@ -581,6 +585,25 @@ func (q *Queries) MarkInAppNotified(ctx context.Context, arg MarkInAppNotifiedPa
 	return count, err
 }
 
+const refundSearch = `-- name: RefundSearch :exec
+UPDATE student_profiles
+SET searches_used = searches_used - 1
+WHERE user_id = $1
+  AND search_date = $2::date
+  AND searches_used > 0
+`
+
+type RefundSearchParams struct {
+	UserID pgtype.UUID `json:"user_id"`
+	Today  pgtype.Date `json:"today"`
+}
+
+// RefundSearch gives back a search that failed on our side, on the same day only.
+func (q *Queries) RefundSearch(ctx context.Context, arg RefundSearchParams) error {
+	_, err := q.db.Exec(ctx, refundSearch, arg.UserID, arg.Today)
+	return err
+}
+
 const releaseStudent = `-- name: ReleaseStudent :exec
 UPDATE student_profiles
 SET match_lease_until = NULL,
@@ -616,6 +639,29 @@ func (q *Queries) RequestMatchRefresh(ctx context.Context, userID pgtype.UUID) (
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const reserveSearch = `-- name: ReserveSearch :one
+UPDATE student_profiles
+SET searches_used = CASE WHEN search_date = $1::date THEN searches_used + 1 ELSE 1 END,
+    search_date = $1::date
+WHERE user_id = $2
+  AND (search_date IS DISTINCT FROM $1::date OR searches_used < $3::smallint)
+RETURNING searches_used
+`
+
+type ReserveSearchParams struct {
+	Today      pgtype.Date `json:"today"`
+	UserID     pgtype.UUID `json:"user_id"`
+	DailyLimit int16       `json:"daily_limit"`
+}
+
+// ReserveSearch takes one of the day's searches before any model call. No row means the quota is used.
+func (q *Queries) ReserveSearch(ctx context.Context, arg ReserveSearchParams) (int16, error) {
+	row := q.db.QueryRow(ctx, reserveSearch, arg.Today, arg.UserID, arg.DailyLimit)
+	var searches_used int16
+	err := row.Scan(&searches_used)
+	return searches_used, err
 }
 
 const updateMatchStatus = `-- name: UpdateMatchStatus :one

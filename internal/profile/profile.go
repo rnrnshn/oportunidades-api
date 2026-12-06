@@ -61,6 +61,8 @@ type Profile struct {
 	MatchDueAt           *time.Time
 	MatchRequestSeq      int64
 	LastMatchedAt        *time.Time
+	SearchDate           *time.Time
+	SearchesUsed         int
 	UpdatedAt            *time.Time
 }
 

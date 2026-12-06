@@ -38,6 +38,11 @@ type profileResponse struct {
 	MatchPending   bool            `json:"match_pending"`
 	LastMatchedAt  *time.Time      `json:"last_matched_at"`
 	UpdatedAt      *time.Time      `json:"updated_at"`
+	// Ready means the profile may search; Missing names what blocks it (see readiness.go).
+	Ready        bool       `json:"ready"`
+	Missing      []string   `json:"missing"`
+	SearchesLeft int        `json:"searches_left"`
+	NextSearchAt *time.Time `json:"next_search_at"`
 }
 
 func toResponse(p Profile, exists bool) fiber.Map {
@@ -45,10 +50,22 @@ func toResponse(p Profile, exists bool) fiber.Map {
 	if fields.Areas == nil {
 		fields = fields.Normalize()
 	}
+	now := time.Now()
+	ready, missing := Readiness(p.ConsentVersion, p.HasConsent(), p.MatchingEnabled, fields)
+	left := SearchesLeft(p.SearchDate, p.SearchesUsed, now)
+	var nextSearch *time.Time
+	if left == 0 {
+		next := NextSearchDay(now)
+		nextSearch = &next
+	}
 	return fiber.Map{"data": profileResponse{
-		Exists:   exists,
-		Fields:   fields,
-		Settings: Settings{MatchingEnabled: p.MatchingEnabled, NotifyEmail: p.NotifyEmail},
+		Ready:        ready,
+		Missing:      missing,
+		SearchesLeft: left,
+		NextSearchAt: nextSearch,
+		Exists:       exists,
+		Fields:       fields,
+		Settings:     Settings{MatchingEnabled: p.MatchingEnabled, NotifyEmail: p.NotifyEmail},
 		Consent: consentResponse{
 			Given:          p.HasConsent(),
 			Version:        p.ConsentVersion,

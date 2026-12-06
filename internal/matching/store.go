@@ -21,6 +21,7 @@ import (
 type Claim struct {
 	UserID         uuid.UUID
 	Profile        profile.Fields
+	ConsentVersion string
 	Eligible       bool
 	ProfileVersion int32
 	Seq            int64
@@ -62,6 +63,10 @@ type Store interface {
 	Write(ctx context.Context, input WriteInput) (Outcome, error)
 	Fail(ctx context.Context, claim Claim, errText string, nextDue *time.Time) error
 	Release(ctx context.Context, claim Claim, clearDue bool) error
+	// ReserveSearch takes one of today's searches (day = Africa/Maputo date). False means the quota is used.
+	ReserveSearch(ctx context.Context, userID uuid.UUID, day time.Time) (bool, error)
+	// RefundSearch gives back a reserved search that failed on our side.
+	RefundSearch(ctx context.Context, userID uuid.UUID, day time.Time) error
 }
 
 type PostgresStore struct {
@@ -130,6 +135,7 @@ func buildClaim(row queries.ClaimStudentRow) (Claim, error) {
 			GraduationYear: year, Areas: row.Areas, Skills: row.Skills, Languages: row.Languages,
 			Experience: experience, Summary: row.Summary.String,
 		},
+		ConsentVersion: row.ConsentVersion.String,
 		Eligible:       row.ConsentAt.Valid && row.MatchingEnabled && !row.DeletedAt.Valid && !row.SuspendedAt.Valid,
 		ProfileVersion: row.ProfileVersion,
 		Seq:            row.MatchRequestSeq,
@@ -258,6 +264,23 @@ func (s *PostgresStore) Fail(ctx context.Context, claim Claim, errText string, n
 
 func (s *PostgresStore) Release(ctx context.Context, claim Claim, clearDue bool) error {
 	return s.queries.ReleaseStudent(ctx, queries.ReleaseStudentParams{ClearDue: clearDue, ClaimedSeq: claim.Seq, UserID: pgUUID(claim.UserID)})
+}
+
+func (s *PostgresStore) ReserveSearch(ctx context.Context, userID uuid.UUID, day time.Time) (bool, error) {
+	_, err := s.queries.ReserveSearch(ctx, queries.ReserveSearchParams{
+		Today: pgtype.Date{Time: day, Valid: true}, UserID: pgUUID(userID), DailyLimit: profile.SearchesPerDay,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("matching: reserve search: %w", err)
+	}
+	return true, nil
+}
+
+func (s *PostgresStore) RefundSearch(ctx context.Context, userID uuid.UUID, day time.Time) error {
+	return s.queries.RefundSearch(ctx, queries.RefundSearchParams{UserID: pgUUID(userID), Today: pgtype.Date{Time: day, Valid: true}})
 }
 
 func upsert(ctx context.Context, q *queries.Queries, user pgtype.UUID, result Result, reason string, version int32) error {

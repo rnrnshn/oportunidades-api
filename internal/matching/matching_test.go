@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,10 @@ type fakeStore struct {
 	writes     []WriteInput
 	fails      []*time.Time
 	releases   []bool
+	// Search quota per Maputo day, as ReserveSearch/RefundSearch keep it in the database.
+	quotaDay  time.Time
+	quotaUsed int
+	refunds   int
 }
 
 func (s *fakeStore) Enqueue(context.Context) (int64, error) { return 0, nil }
@@ -150,6 +155,34 @@ func (s *fakeStore) Fail(_ context.Context, _ Claim, _ string, next *time.Time) 
 func (s *fakeStore) Release(_ context.Context, _ Claim, clear bool) error {
 	s.releases = append(s.releases, clear)
 	return nil
+}
+func (s *fakeStore) ReserveSearch(_ context.Context, _ uuid.UUID, day time.Time) (bool, error) {
+	if !s.quotaDay.Equal(day) {
+		s.quotaDay, s.quotaUsed = day, 0
+	}
+	if s.quotaUsed >= profile.SearchesPerDay {
+		return false, nil
+	}
+	s.quotaUsed++
+	return true, nil
+}
+func (s *fakeStore) RefundSearch(_ context.Context, _ uuid.UUID, day time.Time) error {
+	if s.quotaDay.Equal(day) && s.quotaUsed > 0 {
+		s.quotaUsed--
+		s.refunds++
+	}
+	return nil
+}
+
+// readyClaim is a claim whose profile passes profile.Readiness.
+func readyClaim() Claim {
+	return Claim{
+		UserID: uuid.New(), Eligible: true, ConsentVersion: profile.CurrentConsentVersion,
+		Profile: profile.Fields{
+			Areas: []string{"Economia, Gestão e Finanças"}, Course: "Economia", Skills: []string{"Excel", "SAP", "Contabilidade"},
+			CountryCode: "MZ", Experience: []profile.Experience{{Title: "Estagiário", Organization: "BCI"}},
+		},
+	}
 }
 
 type fakeRanker struct{ err error }
@@ -226,22 +259,34 @@ func TestMatchLoopIneligibleFailuresAndSkips(t *testing.T) {
 }
 
 func TestSearchNowRules(t *testing.T) {
-	recent := now.Add(-time.Hour)
-	old := now.Add(-7 * time.Hour)
+	incomplete := readyClaim()
+	incomplete.Profile.Skills = []string{"Excel"}
+	oldConsent := readyClaim()
+	oldConsent.ConsentVersion = "2020-01-01"
+	notEligible := readyClaim()
+	notEligible.Eligible = false
 	cases := map[string]struct {
 		claim      Claim
 		configured bool
 		want       error
+		missing    []string
 	}{
-		"first search":     {Claim{UserID: uuid.New(), Eligible: true}, true, nil},
-		"profile changed":  {Claim{UserID: uuid.New(), Eligible: true, LastMatchedAt: &recent, DueAt: &recent}, true, nil},
-		"cooldown passed":  {Claim{UserID: uuid.New(), Eligible: true, LastMatchedAt: &old}, true, nil},
-		"no consent":       {Claim{UserID: uuid.New(), Eligible: false}, true, ErrNotEligible},
-		"provider not set": {Claim{UserID: uuid.New(), Eligible: true}, false, ErrUnavailable},
+		"ready":            {readyClaim(), true, nil, nil},
+		"no consent":       {notEligible, true, ErrNotEligible, nil},
+		"provider not set": {readyClaim(), false, ErrUnavailable, nil},
+		"too few skills":   {incomplete, true, nil, []string{profile.MissingSkills}},
+		"old consent text": {oldConsent, true, nil, []string{profile.MissingConsent}},
 	}
 	for name, tc := range cases {
 		store := &fakeStore{claims: []Claim{tc.claim}, candidates: pendingCandidates(150)}
 		result, err := newTestService(store, fakeRanker{}, tc.configured).SearchNow(context.Background(), tc.claim.UserID)
+		if tc.missing != nil {
+			var inc *IncompleteError
+			if !errors.As(err, &inc) || !slices.Equal(inc.Missing, tc.missing) || store.quotaUsed != 0 {
+				t.Errorf("%s: err = %v used = %d, want missing %v and no search used", name, err, store.quotaUsed, tc.missing)
+			}
+			continue
+		}
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, tc.want)
 			continue
@@ -253,15 +298,73 @@ func TestSearchNowRules(t *testing.T) {
 		}
 	}
 
-	store := &fakeStore{claims: []Claim{{UserID: uuid.New(), Eligible: true, LastMatchedAt: &recent}}, candidates: pendingCandidates(3)}
-	_, err := newTestService(store, fakeRanker{}, true).SearchNow(context.Background(), uuid.New())
-	var tooSoon *TooSoonError
-	if !errors.As(err, &tooSoon) || !tooSoon.NextAt.Equal(recent.Add(SearchCooldown)) || len(store.releases) != 1 || store.releases[0] {
-		t.Fatalf("cooldown: err %v releases %v", err, store.releases)
-	}
-
 	busy := &fakeStore{}
 	if _, err := newTestService(busy, fakeRanker{}, true).SearchNow(context.Background(), uuid.New()); !errors.Is(err, ErrSearchRunning) {
 		t.Fatalf("no claim: %v", err)
 	}
+}
+
+func TestSearchNowQuota(t *testing.T) {
+	claims := func(n int, edit func(*Claim)) []Claim {
+		out := make([]Claim, n)
+		for i := range out {
+			out[i] = readyClaim()
+			if edit != nil {
+				edit(&out[i])
+			}
+		}
+		return out
+	}
+
+	t.Run("three per day, then the limit until the next Maputo midnight", func(t *testing.T) {
+		store := &fakeStore{claims: claims(4, nil), candidates: pendingCandidates(3)}
+		service := newTestService(store, fakeRanker{}, true)
+		for i := 0; i < profile.SearchesPerDay; i++ {
+			if _, err := service.SearchNow(context.Background(), uuid.New()); err != nil {
+				t.Fatalf("search %d: %v", i+1, err)
+			}
+		}
+		_, err := service.SearchNow(context.Background(), uuid.New())
+		var limit *LimitError
+		// now is 10:00 UTC on 4 Dec = 12:00 in Maputo; the next Maputo midnight is 22:00 UTC.
+		if !errors.As(err, &limit) || !limit.NextAt.Equal(time.Date(2026, 12, 4, 22, 0, 0, 0, time.UTC)) {
+			t.Fatalf("4th search: err %v", err)
+		}
+	})
+
+	t.Run("a profile change does not bypass the limit", func(t *testing.T) {
+		changed := now.Add(-time.Minute)
+		store := &fakeStore{claims: claims(1, func(c *Claim) { c.DueAt = &changed }), quotaDay: profile.SearchDay(now), quotaUsed: profile.SearchesPerDay}
+		var limit *LimitError
+		if _, err := newTestService(store, fakeRanker{}, true).SearchNow(context.Background(), uuid.New()); !errors.As(err, &limit) {
+			t.Fatalf("err %v, want limit", err)
+		}
+	})
+
+	t.Run("a model failure gives the search back", func(t *testing.T) {
+		store := &fakeStore{claims: claims(1, nil), candidates: pendingCandidates(3)}
+		if _, err := newTestService(store, fakeRanker{err: errors.New("model down")}, true).SearchNow(context.Background(), uuid.New()); err == nil {
+			t.Fatal("want error")
+		}
+		if store.quotaUsed != 0 || store.refunds != 1 {
+			t.Fatalf("used %d refunds %d, want 0 and 1", store.quotaUsed, store.refunds)
+		}
+	})
+
+	t.Run("a completed search with nothing new still counts", func(t *testing.T) {
+		store := &fakeStore{claims: claims(1, nil)}
+		result, err := newTestService(store, fakeRanker{}, true).SearchNow(context.Background(), uuid.New())
+		if err != nil || result.Ranked != 0 || store.quotaUsed != 1 || store.refunds != 0 {
+			t.Fatalf("result %+v err %v used %d refunds %d", result, err, store.quotaUsed, store.refunds)
+		}
+	})
+
+	t.Run("a new Maputo day resets the count", func(t *testing.T) {
+		store := &fakeStore{claims: claims(1, nil), quotaDay: profile.SearchDay(now), quotaUsed: profile.SearchesPerDay}
+		service := newTestService(store, fakeRanker{}, true)
+		service.now = func() time.Time { return time.Date(2026, 12, 4, 22, 30, 0, 0, time.UTC) } // 00:30 on 5 Dec in Maputo
+		if _, err := service.SearchNow(context.Background(), uuid.New()); err != nil || store.quotaUsed != 1 {
+			t.Fatalf("err %v used %d", err, store.quotaUsed)
+		}
+	})
 }
