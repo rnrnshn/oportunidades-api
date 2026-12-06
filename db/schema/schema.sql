@@ -61,6 +61,8 @@ CREATE TABLE refresh_tokens (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   revoked_at TIMESTAMPTZ,
+  -- Set when a refresh replaced this token. It stays usable for a short grace period (see auth.Service.Refresh).
+  rotated_at TIMESTAMPTZ,
   deleted_at TIMESTAMPTZ,
   CONSTRAINT refresh_tokens_token_hash_unique UNIQUE (token_hash)
 );

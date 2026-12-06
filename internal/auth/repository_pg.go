@@ -87,6 +87,10 @@ func (r *PostgresRepository) RevokeRefreshToken(ctx context.Context, id pgtype.U
 	return r.queries.RevokeRefreshToken(ctx, id)
 }
 
+func (r *PostgresRepository) RotateRefreshToken(ctx context.Context, id pgtype.UUID) error {
+	return r.queries.RotateRefreshToken(ctx, id)
+}
+
 func (r *PostgresRepository) RevokeAllRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error {
 	return r.queries.RevokeAllRefreshTokensByUser(ctx, userID)
 }

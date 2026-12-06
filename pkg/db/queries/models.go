@@ -230,6 +230,7 @@ type RefreshToken struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	RotatedAt pgtype.Timestamptz `json:"rotated_at"`
 	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
 }
 

@@ -197,6 +197,8 @@ type Querier interface {
 	RevokeAllRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error
 	RevokeRefreshToken(ctx context.Context, id pgtype.UUID) error
 	RevokeUserInvite(ctx context.Context, id pgtype.UUID) (UserInvite, error)
+	// Keeps the first rotation time, so reusing a token in the grace period does not extend it.
+	RotateRefreshToken(ctx context.Context, id pgtype.UUID) error
 	RotateUserInviteToken(ctx context.Context, arg RotateUserInviteTokenParams) (UserInvite, error)
 	SaveExternalVacancy(ctx context.Context, arg SaveExternalVacancyParams) error
 	SaveOpportunity(ctx context.Context, arg SaveOpportunityParams) error

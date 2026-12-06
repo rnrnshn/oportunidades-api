@@ -32,6 +32,9 @@ const (
 	purposeEmailVerification = "email_verification"
 )
 
+// RefreshReuseGrace is how long a refresh token stays usable after a refresh replaced it.
+const RefreshReuseGrace = 60 * time.Second
+
 type Service struct {
 	repo                  Repository
 	jwtSecret             []byte
@@ -188,6 +191,12 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (*AuthRes
 	if !storedToken.ExpiresAt.Valid || time.Now().After(storedToken.ExpiresAt.Time) {
 		return nil, ErrInvalidCredentials
 	}
+	// A replaced token still works for a short while. The public site and the dashboard share one
+	// refresh cookie, and a refresh whose response is lost (a page left mid-request, two tabs at
+	// once) would otherwise sign the user out. Logout and deactivation revoke tokens outright.
+	if storedToken.RotatedAt.Valid && time.Since(storedToken.RotatedAt.Time) > RefreshReuseGrace {
+		return nil, ErrInvalidCredentials
+	}
 
 	user, err := s.repo.GetUserByID(ctx, storedToken.UserID)
 	if err != nil {
@@ -198,8 +207,8 @@ func (s *Service) Refresh(ctx context.Context, rawRefreshToken string) (*AuthRes
 		return nil, fmt.Errorf("auth: get user by id: %w", err)
 	}
 
-	if err := s.repo.RevokeRefreshToken(ctx, storedToken.ID); err != nil {
-		return nil, fmt.Errorf("auth: revoke refresh token: %w", err)
+	if err := s.repo.RotateRefreshToken(ctx, storedToken.ID); err != nil {
+		return nil, fmt.Errorf("auth: rotate refresh token: %w", err)
 	}
 	if user.SuspendedAt.Valid {
 		return nil, ErrAccountSuspended

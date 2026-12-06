@@ -63,6 +63,13 @@ SET revoked_at = NOW()
 WHERE id = $1
   AND deleted_at IS NULL;
 
+-- name: RotateRefreshToken :exec
+-- Keeps the first rotation time, so reusing a token in the grace period does not extend it.
+UPDATE refresh_tokens
+SET rotated_at = COALESCE(rotated_at, NOW())
+WHERE id = $1
+  AND deleted_at IS NULL;
+
 -- name: RevokeAllRefreshTokensByUser :exec
 UPDATE refresh_tokens
 SET revoked_at = NOW()

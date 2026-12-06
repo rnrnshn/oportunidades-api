@@ -45,6 +45,7 @@ type mockRepository struct {
 	createRefreshTokenFn           func(context.Context, queries.CreateRefreshTokenParams) (queries.RefreshToken, error)
 	getRefreshTokenFn              func(context.Context, string) (queries.RefreshToken, error)
 	revokeRefreshTokenFn           func(context.Context, pgtype.UUID) error
+	rotateRefreshTokenFn           func(context.Context, pgtype.UUID) error
 	revokeAllRefreshTokensByUserFn func(context.Context, pgtype.UUID) error
 	updateUserPasswordByIDFn       func(context.Context, queries.UpdateUserPasswordByIDParams) (queries.User, error)
 	markUserEmailVerifiedFn        func(context.Context, pgtype.UUID) (queries.User, error)
@@ -85,6 +86,10 @@ func (m *mockRepository) GetRefreshTokenByHash(ctx context.Context, tokenHash st
 
 func (m *mockRepository) RevokeRefreshToken(ctx context.Context, id pgtype.UUID) error {
 	return m.revokeRefreshTokenFn(ctx, id)
+}
+
+func (m *mockRepository) RotateRefreshToken(ctx context.Context, id pgtype.UUID) error {
+	return m.rotateRefreshTokenFn(ctx, id)
 }
 
 func (m *mockRepository) RevokeAllRefreshTokensByUser(ctx context.Context, userID pgtype.UUID) error {
@@ -185,7 +190,7 @@ func TestServiceRefresh(t *testing.T) {
 	userID := uuid.New()
 	refreshID := uuid.New()
 	rawRefreshToken := "refresh-token"
-	revoked := false
+	rotated := false
 
 	repo := &mockRepository{
 		getRefreshTokenFn: func(context.Context, string) (queries.RefreshToken, error) {
@@ -203,8 +208,8 @@ func TestServiceRefresh(t *testing.T) {
 				Name:  "User",
 			}, nil
 		},
-		revokeRefreshTokenFn: func(context.Context, pgtype.UUID) error {
-			revoked = true
+		rotateRefreshTokenFn: func(context.Context, pgtype.UUID) error {
+			rotated = true
 			return nil
 		},
 		createRefreshTokenFn: func(context.Context, queries.CreateRefreshTokenParams) (queries.RefreshToken, error) {
@@ -227,8 +232,47 @@ func TestServiceRefresh(t *testing.T) {
 	if result.RefreshToken == rawRefreshToken {
 		t.Fatal("expected rotated refresh token")
 	}
-	if !revoked {
-		t.Fatal("expected previous refresh token to be revoked")
+	if !rotated {
+		t.Fatal("expected previous refresh token to be marked rotated")
+	}
+}
+
+func TestServiceRefreshGracePeriod(t *testing.T) {
+	userID := uuid.New()
+	for _, tc := range []struct {
+		name      string
+		rotatedAt time.Duration
+		wantErr   bool
+	}{
+		{name: "reused within the grace period", rotatedAt: 10 * time.Second},
+		{name: "reused after the grace period", rotatedAt: RefreshReuseGrace + time.Second, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &mockRepository{
+				getRefreshTokenFn: func(context.Context, string) (queries.RefreshToken, error) {
+					return queries.RefreshToken{
+						UserID:    uuidToPg(userID),
+						ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+						RotatedAt: pgtype.Timestamptz{Time: time.Now().Add(-tc.rotatedAt), Valid: true},
+					}, nil
+				},
+				getUserByIDFn: func(context.Context, pgtype.UUID) (queries.User, error) {
+					return queries.User{ID: uuidToPg(userID), Email: "user@example.com", Role: "user", Name: "User"}, nil
+				},
+				rotateRefreshTokenFn: func(context.Context, pgtype.UUID) error { return nil },
+				createRefreshTokenFn: func(context.Context, queries.CreateRefreshTokenParams) (queries.RefreshToken, error) {
+					return queries.RefreshToken{}, nil
+				},
+			}
+			service := NewService(repo, Config{JWTSecret: "secret", JWTExpiry: 15 * time.Minute, RefreshTokenExpiry: 30 * 24 * time.Hour, RefreshCookieName: "refresh_token"})
+			_, err := service.Refresh(context.Background(), "rotated-token")
+			if tc.wantErr && !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("expected invalid credentials, got %v", err)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected a new token pair, got %v", err)
+			}
+		})
 	}
 }
 

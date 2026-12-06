@@ -77,7 +77,7 @@ INSERT INTO refresh_tokens (
   $2,
   $3
 )
-RETURNING id, user_id, token_hash, expires_at, created_at, updated_at, revoked_at, deleted_at
+RETURNING id, user_id, token_hash, expires_at, created_at, updated_at, revoked_at, rotated_at, deleted_at
 `
 
 type CreateRefreshTokenParams struct {
@@ -97,6 +97,7 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RevokedAt,
+		&i.RotatedAt,
 		&i.DeletedAt,
 	)
 	return i, err
@@ -215,7 +216,7 @@ func (q *Queries) GetAuthActionTokenByHash(ctx context.Context, arg GetAuthActio
 }
 
 const getRefreshTokenByHash = `-- name: GetRefreshTokenByHash :one
-SELECT id, user_id, token_hash, expires_at, created_at, updated_at, revoked_at, deleted_at
+SELECT id, user_id, token_hash, expires_at, created_at, updated_at, revoked_at, rotated_at, deleted_at
 FROM refresh_tokens
 WHERE token_hash = $1
   AND deleted_at IS NULL
@@ -233,6 +234,7 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash string) (
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RevokedAt,
+		&i.RotatedAt,
 		&i.DeletedAt,
 	)
 	return i, err
@@ -345,6 +347,19 @@ WHERE id = $1
 
 func (q *Queries) RevokeRefreshToken(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, revokeRefreshToken, id)
+	return err
+}
+
+const rotateRefreshToken = `-- name: RotateRefreshToken :exec
+UPDATE refresh_tokens
+SET rotated_at = COALESCE(rotated_at, NOW())
+WHERE id = $1
+  AND deleted_at IS NULL
+`
+
+// Keeps the first rotation time, so reusing a token in the grace period does not extend it.
+func (q *Queries) RotateRefreshToken(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, rotateRefreshToken, id)
 	return err
 }
 
