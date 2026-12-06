@@ -45,12 +45,13 @@ var Sources = []Source{
 		MaxAge:       defaultMaxAge,
 	},
 	{
-		Key: "mmo", Name: "MMO Emprego", BaseURL: "https://www.mmo.co.mz",
-		AllowedHosts: []string{"mmo.co.mz", "www.mmo.co.mz"},
-		Sitemaps:     []string{"https://www.mmo.co.mz/sitemap_index.xml"},
-		ChildSitemap: regexp.MustCompile(`/post-sitemap\d*\.xml$`),
-		Vacancy:      regexp.MustCompile(`^https://www\.mmo\.co\.mz/[^/]*(vaga|emprego|recruta|concurso)[^/]*/?$`),
-		MaxAge:       defaultMaxAge, Unverified: true,
+		// The vacancies live on emprego.mmo.co.mz; www.mmo.co.mz only posts daily digests that link there.
+		Key: "mmo", Name: "MMO Emprego", BaseURL: "https://emprego.mmo.co.mz",
+		AllowedHosts: []string{"emprego.mmo.co.mz"},
+		Sitemaps:     []string{"https://emprego.mmo.co.mz/sitemap_index.xml"},
+		ChildSitemap: regexp.MustCompile(`/job_listing-sitemap\d*\.xml$`),
+		Vacancy:      regexp.MustCompile(`^https://emprego\.mmo\.co\.mz/vaga/[^/]+/?$`),
+		MaxAge:       defaultMaxAge,
 	},
 	{
 		Key: "trovagas", Name: "Trovagas", BaseURL: "https://www.trovagas.com",
